@@ -613,3 +613,26 @@ it("无自动合并预览时只能手动合并，来源变化时提示重新预�
   expect(screen.queryByLabelText(/提交信息/)).toBeNull()
   expect(posts).toEqual([{ source: "feature", target: "main", head: "aaa", tip: "old" }])
 })
+
+it.each([
+  ["push.changed", "已在本地提交，未推送。分支或推送目标已变化，请核对后再推送。"],
+  ["push.unsafe", "已在本地提交，未推送。无法确定唯一的推送目标，请检查远程仓库和目标分支。"],
+])("提交后停止推送时在提示和日志中说明原因 (%s)", async (detail, warning) => {
+  const log = vi.fn()
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/index")) return Response.json({ ...emptyIndex, staged: ["a.ts"] })
+    if (init?.method === "POST" && JSON.parse(String(init.body)).push) {
+      return Response.json({ ok: true, code: "pushFailed", detail })
+    }
+    return Response.json({ branches: [], remoteBranches: [], recentCommits: [], stashes: [], days: [] })
+  }))
+  render(panel(stub({ ...dirty(0), staged: 1 }), log))
+  await screen.findByRole("button", { name: "取消暂存 · a.ts" })
+  const input = screen.getByLabelText(/提交信息/)
+  fireEvent.change(input, { target: { value: "Update" } })
+  fireEvent.click(document.querySelector(".rr-d-pushend input")!)
+  fireEvent.keyDown(input, { key: "Enter", ctrlKey: true })
+  expect(await screen.findByText(warning)).toBeTruthy()
+  expect(log).toHaveBeenCalledWith(false, expect.stringContaining(warning))
+  expect(screen.queryByDisplayValue("Update")).toBeNull()
+})

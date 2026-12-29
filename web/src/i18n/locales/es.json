@@ -493,6 +493,8 @@
   "msg.commitOk": "Commit hecho",
   "msg.commitOkPush": "Commit hecho y push",
   "msg.commitPushFailed": "Commit hecho, push fallido: {err}",
+  "push.changed": "Commit local creado. No se envió porque cambió la rama o el destino. Revisa ambos antes de enviar.",
+  "push.unsafe": "Commit local creado. No se envió porque no se pudo determinar un destino único. Revisa el repositorio remoto y la rama de destino.",
   "msg.commitFail": "Commit fallido",
   "exec.exit": "salida {code}",
   "msg.commitLog": "Commit {name}: {msg}",

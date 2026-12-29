@@ -183,17 +183,18 @@ export function DetailPanel({
       })
       const data = (await r.json()) as CommitResult
       if (data.ok) {
-        const toast =
-          data.code === "committedPushed"
-            ? t("msg.commitOkPush")
-            : data.code === "pushFailed"
-              ? t("msg.commitPushFailed", { err: data.detail ?? "" })
-              : t("msg.commitOk")
-        if (data.code === "pushFailed") message.warning(toast)
-        else message.success(toast)
         const log = t("msg.commitLog", { name: repo.name, msg })
-        if (data.code === "pushFailed") onLog(false, `${log} · ${toast}`)
-        else onLog(true, log + (data.code === "committedPushed" ? t("msg.commitPush") : ""))
+        if (data.code === "pushFailed") {
+          const warning = data.detail === "push.changed" || data.detail === "push.unsafe"
+            ? t(data.detail)
+            : t("msg.commitPushFailed", { err: data.detail ?? "" })
+          message.warning(warning)
+          onLog(false, `${log} · ${warning}`)
+        } else {
+          const pushed = data.code === "committedPushed"
+          message.success(t(pushed ? "msg.commitOkPush" : "msg.commitOk"))
+          onLog(true, log + (pushed ? t("msg.commitPush") : ""))
+        }
         setCommitMsg("")
         setMergeError("")
         setScope(null)

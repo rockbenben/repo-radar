@@ -493,6 +493,8 @@
   "msg.commitOk": "已提交",
   "msg.commitOkPush": "已提交並推送",
   "msg.commitPushFailed": "已提交，推送失敗：{err}",
+  "push.changed": "已在本機提交，未推送。分支或推送目標已變更，請確認後再推送。",
+  "push.unsafe": "已在本機提交，未推送。無法確定唯一的推送目標，請檢查遠端儲存庫和目標分支。",
   "msg.commitFail": "提交失敗",
   "exec.exit": "退出碼 {code}",
   "msg.commitLog": "提交 {name}：{msg}",

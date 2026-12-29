@@ -493,6 +493,8 @@
   "msg.commitOk": "Commitado",
   "msg.commitOkPush": "Commitado e enviado (push)",
   "msg.commitPushFailed": "Commitado, falha no push: {err}",
+  "push.changed": "Commit local criado. O push foi ignorado porque a branch ou o destino mudou. Confira ambos antes de enviar.",
+  "push.unsafe": "Commit local criado. O push foi ignorado porque não foi possível determinar um único destino. Confira o repositório remoto e a branch de destino.",
   "msg.commitFail": "Falha no commit",
   "exec.exit": "saída {code}",
   "msg.commitLog": "Commit {name}: {msg}",

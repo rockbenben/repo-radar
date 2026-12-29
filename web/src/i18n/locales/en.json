@@ -493,6 +493,8 @@
   "msg.commitOk": "Committed",
   "msg.commitOkPush": "Committed and pushed",
   "msg.commitPushFailed": "Committed, push failed: {err}",
+  "push.changed": "Committed locally. Push skipped because the branch or destination changed. Check both before pushing.",
+  "push.unsafe": "Committed locally. Push skipped because no single destination could be determined. Check the remote and target branch.",
   "msg.commitFail": "Commit failed",
   "exec.exit": "exit {code}",
   "msg.commitLog": "Commit {name}: {msg}",

@@ -493,6 +493,8 @@
   "msg.commitOk": "commit हुआ",
   "msg.commitOkPush": "commit और push हुआ",
   "msg.commitPushFailed": "commit हुआ, push विफल: {err}",
+  "push.changed": "स्थानीय कमिट हो गया। ब्रांच या गंतव्य बदलने के कारण पुश नहीं किया गया। पुश करने से पहले दोनों जाँचें।",
+  "push.unsafe": "स्थानीय कमिट हो गया। एक निश्चित गंतव्य न मिलने के कारण पुश नहीं किया गया। रिमोट और लक्ष्य ब्रांच जाँचें।",
   "msg.commitFail": "commit विफल",
   "exec.exit": "exit {code}",
   "msg.commitLog": "commit {name}: {msg}",

@@ -493,6 +493,8 @@
   "msg.commitOk": "Committet",
   "msg.commitOkPush": "Committet und gepusht",
   "msg.commitPushFailed": "Committet, Push fehlgeschlagen: {err}",
+  "push.changed": "Lokal committet. Kein Push, da sich Branch oder Ziel geändert hat. Prüfe beides vor dem Push.",
+  "push.unsafe": "Lokal committet. Kein Push, da das Ziel nicht eindeutig ist. Prüfe das Remote-Repository und den Zielbranch.",
   "msg.commitFail": "Commit fehlgeschlagen",
   "exec.exit": "Exit {code}",
   "msg.commitLog": "Commit {name}: {msg}",

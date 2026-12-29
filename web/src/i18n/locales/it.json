@@ -493,6 +493,8 @@
   "msg.commitOk": "Committato",
   "msg.commitOkPush": "Committato e pushato",
   "msg.commitPushFailed": "Committato, push fallito: {err}",
+  "push.changed": "Commit locale creato. Push saltato perché il ramo o la destinazione è cambiato. Verifica entrambi prima del push.",
+  "push.unsafe": "Commit locale creato. Push saltato perché la destinazione non è univoca. Verifica il repository remoto e il ramo di destinazione.",
   "msg.commitFail": "Commit fallito",
   "exec.exit": "uscita {code}",
   "msg.commitLog": "Commit {name}: {msg}",

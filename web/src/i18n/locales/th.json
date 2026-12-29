@@ -493,6 +493,8 @@
   "msg.commitOk": "commit แล้ว",
   "msg.commitOkPush": "commit และ push แล้ว",
   "msg.commitPushFailed": "commit แล้ว, push ล้มเหลว: {err}",
+  "push.changed": "คอมมิตในเครื่องแล้ว ยังไม่ได้พุชเพราะสาขาหรือปลายทางเปลี่ยนไป โปรดตรวจสอบทั้งสองอย่างก่อนพุช",
+  "push.unsafe": "คอมมิตในเครื่องแล้ว ยังไม่ได้พุชเพราะไม่สามารถระบุปลายทางเดียวได้ โปรดตรวจสอบรีโมตและสาขาปลายทาง",
   "msg.commitFail": "commit ล้มเหลว",
   "exec.exit": "ออกโค้ด {code}",
   "msg.commitLog": "commit {name}: {msg}",

@@ -493,6 +493,8 @@
   "msg.commitOk": "Sudah di-commit",
   "msg.commitOkPush": "Sudah di-commit dan di-push",
   "msg.commitPushFailed": "Sudah di-commit, push gagal: {err}",
+  "push.changed": "Commit lokal berhasil. Push dilewati karena cabang atau tujuan berubah. Periksa keduanya sebelum melakukan push.",
+  "push.unsafe": "Commit lokal berhasil. Push dilewati karena satu tujuan pasti tidak dapat ditentukan. Periksa repositori remote dan cabang tujuan.",
   "msg.commitFail": "Commit gagal",
   "exec.exit": "keluar {code}",
   "msg.commitLog": "Commit {name}: {msg}",

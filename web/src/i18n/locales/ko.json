@@ -493,6 +493,8 @@
   "msg.commitOk": "commit 완료",
   "msg.commitOkPush": "commit 및 push 완료",
   "msg.commitPushFailed": "commit 완료, push 실패: {err}",
+  "push.changed": "로컬 커밋을 완료했습니다. 브랜치 또는 푸시 대상이 변경되어 푸시하지 않았습니다. 둘 다 확인한 후 푸시하세요.",
+  "push.unsafe": "로컬 커밋을 완료했습니다. 푸시 대상을 하나로 특정할 수 없어 푸시하지 않았습니다. 원격 저장소와 대상 브랜치를 확인하세요.",
   "msg.commitFail": "commit 실패",
   "exec.exit": "종료 코드 {code}",
   "msg.commitLog": "commit {name}: {msg}",

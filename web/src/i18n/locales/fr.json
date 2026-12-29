@@ -493,6 +493,8 @@
   "msg.commitOk": "Commité",
   "msg.commitOkPush": "Commité et poussé",
   "msg.commitPushFailed": "Commité, échec du push : {err}",
+  "push.changed": "Commit local créé. Envoi suspendu car la branche ou la destination a changé. Vérifiez les deux avant l’envoi.",
+  "push.unsafe": "Commit local créé. Envoi suspendu faute de destination unique. Vérifiez le dépôt distant et la branche cible.",
   "msg.commitFail": "Échec du commit",
   "exec.exit": "sortie {code}",
   "msg.commitLog": "Commit {name} : {msg}",

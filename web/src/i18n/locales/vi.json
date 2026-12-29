@@ -493,6 +493,8 @@
   "msg.commitOk": "Đã commit",
   "msg.commitOkPush": "Đã commit và push",
   "msg.commitPushFailed": "Đã commit, push thất bại: {err}",
+  "push.changed": "Đã tạo commit cục bộ. Chưa đẩy vì nhánh hoặc đích đã thay đổi. Hãy kiểm tra cả hai trước khi đẩy.",
+  "push.unsafe": "Đã tạo commit cục bộ. Chưa đẩy vì không xác định được một đích duy nhất. Hãy kiểm tra kho từ xa và nhánh đích.",
   "msg.commitFail": "Commit thất bại",
   "exec.exit": "thoát {code}",
   "msg.commitLog": "Commit {name}: {msg}",

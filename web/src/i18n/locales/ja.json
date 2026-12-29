@@ -493,6 +493,8 @@
   "msg.commitOk": "commit しました",
   "msg.commitOkPush": "commit して push しました",
   "msg.commitPushFailed": "commit しました、push 失敗：{err}",
+  "push.changed": "ローカルにコミットしました。ブランチまたはプッシュ先が変わったため、プッシュを中止しました。両方を確認してからプッシュしてください。",
+  "push.unsafe": "ローカルにコミットしました。プッシュ先を特定できないため、プッシュを中止しました。リモートと対象ブランチを確認してください。",
   "msg.commitFail": "commit 失敗",
   "exec.exit": "終了コード {code}",
   "msg.commitLog": "commit {name}：{msg}",

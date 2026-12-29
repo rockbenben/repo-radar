@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { lstat, realpath } from "node:fs/promises"
 import { basename, join, resolve } from "node:path"
+import type { PushTarget } from "./commit-push"
 import { gitEnvironment } from "./git-env"
 import { detectLanguage } from "./lang"
 import { mapLimit } from "./map-limit"
@@ -968,15 +969,20 @@ export async function commitRepo(
   path: string, message: string, push: boolean,
   options?: { scope: "staged" | "all"; branch: string | null; head: string | null; revision?: string },
 ): Promise<CommitResult> {
+  const { pushTarget, pushCommit } = await import("./commit-push")
+  let pending: { target: PushTarget | null; oid: string | null }
   try {
     const { matchesRevision, withSnapshot } = await import("./index-actions")
-    await withSnapshot(path, "commit", options?.scope ?? "all", async (state, env, tree) => {
+    pending = await withSnapshot(path, "commit", options?.scope ?? "all", async (state, env, tree) => {
       if (!tree || (options && (state.branch !== options.branch || state.head !== options.head)) ||
           (options?.revision !== undefined && !matchesRevision(state, options.revision, options.scope))) {
         throw new Error("index.stale")
       }
       const { commitSnapshot } = await import("./commit-guard")
-      await commitSnapshot(path, message, tree, env, COMMIT_TIMEOUT_MS, state.merging ? "finishMerge" : "commit")
+      const target = push ? await pushTarget(path, state.branch) : null
+      const oid = await commitSnapshot(path, message, tree, env, COMMIT_TIMEOUT_MS,
+        state.merging ? "finishMerge" : "commit", target?.branch)
+      return { target, oid }
     })
   } catch (err) {
     const detail = gitErrMessage(err)
@@ -985,7 +991,7 @@ export async function commitRepo(
 
   if (push) {
     try {
-      await runGit(path, ["push"], COMMIT_TIMEOUT_MS)
+      await pushCommit(path, pending.target, pending.oid, COMMIT_TIMEOUT_MS)
       return { ok: true, code: "committedPushed", message: "已提交并推送" }
     } catch (err) {
       const detail = gitErrMessage(err)
