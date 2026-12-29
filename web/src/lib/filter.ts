@@ -1,5 +1,12 @@
 import type { RepoStatus } from "../types"
 
+export function repoSeverity(r: RepoStatus): "error" | "warn" | "ok" {
+  if (r.error !== null || r.health.some((h) => h.severity === "error")) return "error"
+  return r.health.some((h) => h.severity === "warn") ? "warn" : "ok"
+}
+
+export const severityClass = { error: "crit", warn: "warn", ok: "ok" } as const
+
 export interface FilterState {
   query: string
   group: string | null
@@ -7,7 +14,7 @@ export interface FilterState {
   // 也就是卡片上直接显示的那个时间。两者在「改了一整天没提交」的仓库上会给出完全不同的次序，
   // 而哪一种有用取决于你在问什么，所以都留着让用户切
   sort: "name" | "activity" | "commit" | "opened"
-  severity: "error" | "warn" | null
+  severity: ReturnType<typeof repoSeverity> | null
   tags?: string[] // 选中的标签，AND 语义：仓库须同时带全部标签
 }
 
@@ -31,8 +38,7 @@ export function applyFilter(repos: RepoStatus[], f: FilterState): RepoStatus[] {
   const q = f.query.trim().toLowerCase()
   const tags = f.tags ?? []
   const match = (r: RepoStatus): boolean => {
-    if (f.severity === "error" && r.error === null && !r.health.some((h) => h.severity === "error")) return false
-    if (f.severity === "warn" && !r.health.some((h) => h.severity === "warn")) return false
+    if (f.severity !== null && repoSeverity(r) !== f.severity) return false
     if (f.group !== null && r.group !== f.group) return false
     if (tags.length > 0 && !tags.every((t) => r.tags.includes(t))) return false
     if (q === "") return true

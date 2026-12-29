@@ -22,6 +22,7 @@ export type SavedView = {
   name: string
   query: string
   group: string | null
+  severity?: FilterState["severity"]
   sort: FilterState["sort"]
   groupMode: "folder" | "language" | "none"
   attention: AttentionKey | null

@@ -1,5 +1,5 @@
 import { App as AntdApp, Button, Dropdown, Input, InputNumber, Modal, Popconfirm, Segmented, Select, Switch, Tooltip } from "antd"
-import { type ChangeEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { type ChangeEvent, type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { githubRemoteUrl, isGithubInboxKind } from "../../shared/src/github"
 import { CockpitHero, type QueueItem } from "./components/CockpitHero"
 import { CommandPalette } from "./components/CommandPalette"
@@ -33,7 +33,7 @@ import {
 } from "./lib/attention"
 import { type HasRootsState, resolveEmptyArea } from "./lib/emptyState"
 import { errText } from "./lib/errText"
-import { applyFilter, type FilterState } from "./lib/filter"
+import { applyFilter, type FilterState, repoSeverity, severityClass } from "./lib/filter"
 import { visibleLamps } from "./lib/lamps"
 import { type LogEntry, loadLog, loadViews, pref, type SavedView, savePref } from "./lib/prefs"
 import { mergeRepo, parentOf } from "./lib/repos"
@@ -467,7 +467,7 @@ export default function App({
   useEffect(() => savePref("log", JSON.stringify(log)), [log])
 
   const applyView = (v: SavedView) => {
-    setFilter({ query: v.query, group: v.group, sort: v.sort, severity: null, tags: v.tags ?? [] })
+    setFilter({ query: v.query, group: v.group, sort: v.sort, severity: v.severity ?? null, tags: v.tags ?? [] })
     setGroupMode(v.groupMode)
     // 保存的视图来自 localStorage，里面的告警筛选可能已经不成立了：这盏灯被用户在设置里关掉、
     // 或干脆是旧版本才有的类型。照单全收会让看板停在一个没有开关可以退出的筛选里（灯不渲染，
@@ -476,7 +476,7 @@ export default function App({
     setViewName(v.name)
   }
   const saveCurrentView = (name: string) => {
-    const v: SavedView = { name, query: filter.query, group: filter.group, sort: filter.sort, groupMode, attention, tags: filter.tags ?? [] }
+    const v: SavedView = { name, query: filter.query, group: filter.group, sort: filter.sort, severity: filter.severity, groupMode, attention, tags: filter.tags ?? [] }
     setViews((prev) => [...prev.filter((x) => x.name !== name), v])
     setViewName(name)
   }
@@ -1055,13 +1055,11 @@ export default function App({
   const active = useMemo(() => repos.filter((r) => !r.archived), [repos])
 
   const counts = useMemo(() => {
-    // 按「最坏严重度」互斥分桶：一个仓库既有 error 级又有 warn 级健康项时只算 CRIT。
-    // 两个桶各数各的会把它计两次，clean = fleet - crit - warn 直接变负数挂在顶栏上
-    const isCrit = (r: RepoStatus) => r.error !== null || r.health.some((h) => h.severity === "error")
-    const crit = active.filter(isCrit).length
-    const warn = active.filter((r) => !isCrit(r) && r.health.some((h) => h.severity === "warn")).length
-    return { fleet: active.length, crit, warn, clean: active.length - crit - warn, archived: repos.length - active.length }
+    const totals = { error: 0, warn: 0, ok: 0, archived: repos.length - active.length }
+    for (const repo of active) totals[repoSeverity(repo)]++
+    return totals
   }, [active, repos])
+  const healthLabels = { error: t("board.critical"), warn: t("board.warning"), ok: t("board.healthy") }
   const stashTotal = useMemo(() => active.reduce((s, r) => s + r.stashCount, 0), [active])
 
   const isDismissed = useCallback(
@@ -1785,20 +1783,36 @@ export default function App({
           {showOverview && (
             <div className="rr-overview">
               <section className="rr-health">
-                <div className="rr-health-head">
-                  <h2>{t("board.health")}</h2>
-                  <strong title={t("stats.totalRepos")}>{counts.fleet}</strong>
+                <h2>{t("board.health")}</h2>
+                <div className="rr-health-body">
+                  <strong
+                    className="rr-health-ring"
+                    title={t("stats.totalRepos")}
+                    style={{
+                      "--critical-end": `${100 * counts.error / active.length}%`,
+                      "--warning-end": `${100 * (counts.error + counts.warn) / active.length}%`,
+                    } as CSSProperties}
+                  >
+                    {active.length}
+                  </strong>
+                  <div className="rr-health-legend">
+                    {(["error", "warn", "ok"] as const).map((level) => (
+                      <button
+                        key={level}
+                        type="button"
+                        className={severityClass[level]}
+                        aria-pressed={filter.severity === level}
+                        onClick={() => {
+                          setFilter((f) => ({ ...f, severity: f.severity === level ? null : level }))
+                          setViewName(null)
+                        }}
+                      >
+                        <span>{healthLabels[level]}</span>
+                        <b>{counts[level]}</b>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div className="rr-health-bar" aria-hidden="true">
-                  {counts.crit > 0 && <span className="crit" style={{ flexGrow: counts.crit }} />}
-                  {counts.warn > 0 && <span className="warn" style={{ flexGrow: counts.warn }} />}
-                  {counts.clean > 0 && <span className="ok" style={{ flexGrow: counts.clean }} />}
-                </div>
-                <dl className="rr-health-legend">
-                  <div className="crit"><dt>{t("board.critical")}</dt><dd>{counts.crit}</dd></div>
-                  <div className="warn"><dt>{t("board.warning")}</dt><dd>{counts.warn}</dd></div>
-                  <div className="ok"><dt>{t("board.healthy")}</dt><dd>{counts.clean}</dd></div>
-                </dl>
                 {scanTime}
               </section>
               <CockpitHero
@@ -1812,298 +1826,302 @@ export default function App({
               />
             </div>
           )}
-          <div className="rr-board-head">
-            <h1>
-              {showArchived ? t("annun.archivedView", { n: visible.length }) : t("board.repositories")}
-              {!showArchived && repos.length > 0 && <span aria-live="polite">{t("board.count", { n: visible.length })}</span>}
-            </h1>
-            <div className="rr-board-links">
-              {stashLink}
-              {archiveLink}
-            </div>
-          </div>
-          {repos.length > 0 && (
-            <div className="rr-board-tools">
-              <div className="rr-search-group">
-                <Input
-                  allowClear
-                  value={filter.query}
-                  onChange={(e) => setFilter({ ...filter, query: e.target.value })}
-                  prefix={
-                    <svg className="rr-search-ic" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-                      <circle cx="7" cy="7" r="4.6" />
-                      <path d="M10.4 10.4 L14 14" strokeLinecap="round" />
-                    </svg>
-                  }
-                  placeholder={t("bar.search")}
-                  className="rr-search"
-                  aria-label={t("bar.search")}
-                />
-                <Button size="small" type="text" className="rr-kbd" onClick={() => setPaletteOpen(true)} aria-label={t("bar.paletteTip")} aria-haspopup="dialog" title={t("bar.paletteTip")}>
-                  {KBD_MOD} K
-                </Button>
-              </div>
-              <div className="rr-list-controls">
-                <Select
-                  value={filter.group ?? ""}
-                  className="rr-bar-sel"
-                  prefix={<SelIcon kind="filter" />}
-                  aria-label={t("bar.groupFilterTip")}
-                  title={t("bar.groupFilterTip")}
-                  onChange={(v) => setFilter({ ...filter, group: v || null })}
-                  options={[{ label: t("bar.allGroups"), value: "" }, ...groups.map((g) => ({ label: g, value: g }))]}
-                />
-                {allTags.length > 0 && (
-                  <Select
-                    mode="multiple"
-                    allowClear
-                    maxTagCount="responsive"
-                    className="rr-bar-sel tags"
-                    placeholder={t("bar.tagFilter")}
-                    value={filter.tags ?? []}
-                    onChange={(vals) => setFilter((f) => ({ ...f, tags: vals }))}
-                    aria-label={t("bar.tagFilter")}
-                    title={t("bar.tagFilterTip")}
-                    options={allTags.map((tag) => ({ label: `#${tag}`, value: tag }))}
-                  />
-                )}
-                <Select
-                  value={filter.sort}
-                  className="rr-bar-sel wide"
-                  prefix={<SelIcon kind="sort" />}
-                  aria-label={t("bar.sortTip")}
-                  title={t("bar.sortTip")}
-                  onChange={(v) => setFilter({ ...filter, sort: v as FilterState["sort"] })}
-                  options={[
-                    { label: t("sort.activity"), value: "activity" },
-                    { label: t("sort.commit"), value: "commit" },
-                    { label: t("sort.name"), value: "name" },
-                    { label: t("sort.opened"), value: "opened" },
-                  ]}
-                />
-                <Select
-                  value={groupMode}
-                  className="rr-bar-sel narrow"
-                  prefix={<SelIcon kind="group" />}
-                  aria-label={t("bar.groupModeTip")}
-                  title={t("bar.groupModeTip")}
-                  onChange={(v) => setGroupMode(v)}
-                  options={[
-                    { label: t("group.folder"), value: "folder" },
-                    { label: t("group.language"), value: "language" },
-                    { label: t("group.none"), value: "none" },
-                  ]}
-                />
-                {views.length > 0 && (
-                  <Select
-                    className="rr-bar-sel"
-                    placeholder={t("bar.view")}
-                    aria-label={t("bar.view")}
-                    title={t("bar.viewTip")}
-                    value={viewName ?? undefined}
-                    allowClear
-                    onClear={() => setViewName(null)}
-                    onChange={(n) => {
-                      const v = views.find((x) => x.name === n)
-                      if (v) applyView(v)
-                    }}
-                    options={views.map((v) => ({ label: v.name, value: v.name }))}
-                  />
-                )}
-                <Button
-                  size="small"
-                  type="text"
-                  onClick={() => {
-                    setNewViewName(viewName ?? "")
-                    setSaveViewOpen(true)
-                  }}
-                  title={t("bar.saveViewTip")}
-                >
-                  {t("bar.saveView")}
-                </Button>
+          <div className="rr-workspace">
+            <div className="rr-board-head">
+              <h1>
+                {showArchived ? t("annun.archivedView", { n: visible.length }) : t("board.repositories")}
+                {!showArchived && repos.length > 0 && <span aria-live="polite">{t("board.count", { n: visible.length })}</span>}
+              </h1>
+              <div className="rr-board-links">
+                {stashLink}
+                {archiveLink}
               </div>
             </div>
-          )}
-          {repos.length > 0 && (hasFilters || ATTENTION.some((a) => attn[a.key] > 0 && lamps.includes(a.key))) && (
-            <div className="rr-state-filters">
-              {ATTENTION.map((a) => {
-                const n = attn[a.key]
-                if (attention !== a.key && (n === 0 || !lamps.includes(a.key))) return null
-                const button = (
-                  <button
-                    key={a.key}
-                    type="button"
-                    className={`rr-lamp ${a.sev}${attention === a.key ? " on" : ""}`}
-                    onClick={() => setAttention(attention === a.key ? null : a.key)}
-                    aria-pressed={attention === a.key}
-                  >
-                    <span className="dotm" />
-                    <span className="lb">{t(a.labelKey)}</span>
-                    <span className="ct">{n}</span>
-                  </button>
-                )
-                return a.tipKey ? (
-                  <Tooltip key={a.key} title={t(a.tipKey)} trigger={["hover", "focus"]}>{button}</Tooltip>
-                ) : button
-              })}
-              {hasFilters && <Button type="text" onClick={clearFilters}>{t("board.clearFilters")}</Button>}
-            </div>
-          )}
-          {((attention && LAMP_OP[attention] && visible.length > 0) || selected.size > 0) && (
-            <div className="rr-batch-tools">
-              {attention && LAMP_OP[attention] && visible.length > 0 && (
-                <Button
-                  size="small"
-                  type="primary"
-                  ghost
-                  onClick={() => runBatch(LAMP_OP[attention]!, visible.map((r) => r.id))}
-                >
-                  {t("annun.batchAll", { op: actionWord(LAMP_OP[attention]!), n: visible.length })}
-                </Button>
-              )}
-              {selected.size > 0 && (
-                <>
-                  <span className="mono" style={{ fontSize: 11, color: "var(--dim)" }}>
-                    {t("annun.selected", { n: selected.size })}
-                  </span>
-                  {(["fetch", "pull", "push"] as const).map((a) => (
-                    <Button key={a} size="small" onClick={() => runBatch(a, [...selected])}>
-                      {t("annun.batch", { action: actionWord(a) })}
-                    </Button>
-                  ))}
+            {repos.length > 0 && (
+              <div className="rr-board-tools">
+                <div className="rr-search-group">
                   <Input
-                    size="small"
-                    style={{ width: 120 }}
-                    placeholder={t("annun.tagPlaceholder")}
-                    value={batchTag}
-                    onChange={(e) => setBatchTag(e.target.value)}
-                    onPressEnter={() => {
-                      const tg = batchTag.trim()
-                      if (!tg) return
-                      for (const id of selected) {
-                        const r = repos.find((x) => x.id === id)
-                        if (r && !r.tags.includes(tg)) patchMeta(id, { tags: [...r.tags, tg] })
-                      }
-                      setBatchTag("")
-                    }}
+                    allowClear
+                    value={filter.query}
+                    onChange={(e) => setFilter({ ...filter, query: e.target.value })}
+                    prefix={
+                      <svg className="rr-search-ic" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                        <circle cx="7" cy="7" r="4.6" />
+                        <path d="M10.4 10.4 L14 14" strokeLinecap="round" />
+                      </svg>
+                    }
+                    placeholder={t("bar.search")}
+                    className="rr-search"
+                    aria-label={t("bar.search")}
                   />
-                  <Input
-                    size="small"
-                    style={{ width: 190 }}
-                    placeholder={t("annun.execPlaceholder")}
-                    value={execCmd}
-                    onChange={(e) => setExecCmd(e.target.value)}
-                    onPressEnter={() => runExec(false)}
-                    title={t("annun.execTip")}
-                  />
-                  <Button size="small" onClick={() => runExec(false)} disabled={execCmd.trim() === ""}>
-                    {t("annun.run")}
+                  <Button size="small" type="text" className="rr-kbd" onClick={() => setPaletteOpen(true)} aria-label={t("bar.paletteTip")} aria-haspopup="dialog" title={t("bar.paletteTip")}>
+                    {KBD_MOD} K
                   </Button>
-                  <Button size="small" type="text" onClick={() => runExec(true)} disabled={execCmd.trim() === ""} title={t("annun.dryRunTip")}>
-                    {t("annun.dryRun")}
-                  </Button>
-                  <Button size="small" type="text" onClick={() => setSelected(new Set())}>
-                    {t("annun.clear")}
-                  </Button>
-                </>
-              )}
-            </div>
-          )}
-          {(() => {
-            const faves = active.filter((r) => r.favorite)
-            const browsing = !hasFilters && !showArchived
-            if (faves.length === 0 || !browsing) return null
-            const favSev = (r: RepoStatus) =>
-              r.error || r.health.some((h) => h.severity === "error")
-                ? "var(--crit)"
-                : r.health.some((h) => h.severity === "warn")
-                  ? "var(--warn)"
-                  : "var(--ok)"
-            return (
-              <div className="rr-faves">
-                <span className="hd">★ {t("fav.pinned")}</span>
-                {faves.map((r) => (
-                  <button type="button" key={r.id} className="rr-fave" title={t("fav.openTip", { name: r.name })} onClick={() => openRepo(r.id, "editor")}>
-                    <span className="dot" style={{ background: favSev(r) }} />
-                    {r.name}
-                  </button>
-                ))}
-              </div>
-            )
-          })()}
-          {sections === null ? (
-            <div className={repoLayout === "list" ? "rr-repo-list" : "rr-grid"}>
-              {visible.map(renderRepo)}
-            </div>
-          ) : (
-            sections.map(([group, rs]) => (
-              <section key={group}>
-                <div className="rr-ghd">
-                  <span className="nm">{group}</span>
-                  <span className="ct">{t("board.count", { n: rs.length })}</span>
-                  <span className="ln" />
                 </div>
-                <div className={repoLayout === "list" ? "rr-repo-list" : "rr-grid"}>{rs.map(renderRepo)}</div>
-              </section>
-            ))
-          )}
-          {loadError !== null && <div className="rr-empty err">{loadError}</div>}
-          {/* 空状态：三态分流交给 resolveEmptyArea 纯函数（好单测）。要点是永远不能把
-              「不知道」显示成「首次运行」——loading（配置请求还没回来）和 configError（请求确实
-              失败了）都要有各自明确的展示，只有确知 hasRoots===false 才走欢迎页；任何一种都不能
-              导致主区域什么都不渲染 */}
-          {(() => {
-            const area = resolveEmptyArea({ loadError, scanning, hasRoots, reposCount: repos.length })
-            if (area === "hidden") return null
-            if (area === "loading") {
-              // 中性加载态：既不是欢迎页也不是空白，避免被误当成「你还没配置过」
-              return <div className="rr-empty">{t("common.loading")}</div>
-            }
-            if (area === "configError") {
+                <div className="rr-list-controls">
+                  <Select
+                    value={filter.group ?? ""}
+                    className="rr-bar-sel"
+                    prefix={<SelIcon kind="filter" />}
+                    aria-label={t("bar.groupFilterTip")}
+                    title={t("bar.groupFilterTip")}
+                    onChange={(v) => setFilter({ ...filter, group: v || null })}
+                    options={[{ label: t("bar.allGroups"), value: "" }, ...groups.map((g) => ({ label: g, value: g }))]}
+                  />
+                  {allTags.length > 0 && (
+                    <Select
+                      mode="multiple"
+                      allowClear
+                      maxTagCount="responsive"
+                      className="rr-bar-sel tags"
+                      placeholder={t("bar.tagFilter")}
+                      value={filter.tags ?? []}
+                      onChange={(vals) => setFilter((f) => ({ ...f, tags: vals }))}
+                      aria-label={t("bar.tagFilter")}
+                      title={t("bar.tagFilterTip")}
+                      options={allTags.map((tag) => ({ label: `#${tag}`, value: tag }))}
+                    />
+                  )}
+                  <Select
+                    value={filter.sort}
+                    className="rr-bar-sel wide"
+                    prefix={<SelIcon kind="sort" />}
+                    aria-label={t("bar.sortTip")}
+                    title={t("bar.sortTip")}
+                    onChange={(v) => setFilter({ ...filter, sort: v as FilterState["sort"] })}
+                    options={[
+                      { label: t("sort.activity"), value: "activity" },
+                      { label: t("sort.commit"), value: "commit" },
+                      { label: t("sort.name"), value: "name" },
+                      { label: t("sort.opened"), value: "opened" },
+                    ]}
+                  />
+                  <Select
+                    value={groupMode}
+                    className="rr-bar-sel narrow"
+                    prefix={<SelIcon kind="group" />}
+                    aria-label={t("bar.groupModeTip")}
+                    title={t("bar.groupModeTip")}
+                    onChange={(v) => setGroupMode(v)}
+                    options={[
+                      { label: t("group.folder"), value: "folder" },
+                      { label: t("group.language"), value: "language" },
+                      { label: t("group.none"), value: "none" },
+                    ]}
+                  />
+                  {views.length > 0 && (
+                    <Select
+                      className="rr-bar-sel"
+                      placeholder={t("bar.view")}
+                      aria-label={t("bar.view")}
+                      title={t("bar.viewTip")}
+                      value={viewName ?? undefined}
+                      allowClear
+                      onClear={() => setViewName(null)}
+                      onChange={(n) => {
+                        const v = views.find((x) => x.name === n)
+                        if (v) applyView(v)
+                      }}
+                      options={views.map((v) => ({ label: v.name, value: v.name }))}
+                    />
+                  )}
+                  <Button
+                    size="small"
+                    type="text"
+                    onClick={() => {
+                      setNewViewName(viewName ?? "")
+                      setSaveViewOpen(true)
+                    }}
+                    title={t("bar.saveViewTip")}
+                  >
+                    {t("bar.saveView")}
+                  </Button>
+                </div>
+              </div>
+            )}
+            {repos.length > 0 && (hasFilters || ATTENTION.some((a) => attn[a.key] > 0 && lamps.includes(a.key))) && (
+              <div className="rr-state-filters">
+                {!showOverview && filter.severity && (
+                  <button type="button" className="rr-lamp on" aria-pressed="true" onClick={() => {
+                    setFilter((f) => ({ ...f, severity: null }))
+                    setViewName(null)
+                  }}>
+                    {healthLabels[filter.severity]} ×
+                  </button>
+                )}
+                {ATTENTION.map((a) => {
+                  const n = attn[a.key]
+                  if (attention !== a.key && (n === 0 || !lamps.includes(a.key))) return null
+                  const button = (
+                    <button
+                      key={a.key}
+                      type="button"
+                      className={`rr-lamp ${a.sev}${attention === a.key ? " on" : ""}`}
+                      onClick={() => setAttention(attention === a.key ? null : a.key)}
+                      aria-pressed={attention === a.key}
+                    >
+                      <span className="dotm" />
+                      <span className="lb">{t(a.labelKey)}</span>
+                      <span className="ct">{n}</span>
+                    </button>
+                  )
+                  return a.tipKey ? (
+                    <Tooltip key={a.key} title={t(a.tipKey)} trigger={["hover", "focus"]}>{button}</Tooltip>
+                  ) : button
+                })}
+                {hasFilters && <Button type="text" onClick={clearFilters}>{t("board.clearFilters")}</Button>}
+              </div>
+            )}
+            {((attention && LAMP_OP[attention] && visible.length > 0) || selected.size > 0) && (
+              <div className="rr-batch-tools">
+                {attention && LAMP_OP[attention] && visible.length > 0 && (
+                  <Button
+                    size="small"
+                    type="primary"
+                    ghost
+                    onClick={() => runBatch(LAMP_OP[attention]!, visible.map((r) => r.id))}
+                  >
+                    {t("annun.batchAll", { op: actionWord(LAMP_OP[attention]!), n: visible.length })}
+                  </Button>
+                )}
+                {selected.size > 0 && (
+                  <>
+                    <span className="mono" style={{ fontSize: 11, color: "var(--dim)" }}>
+                      {t("annun.selected", { n: selected.size })}
+                    </span>
+                    {(["fetch", "pull", "push"] as const).map((a) => (
+                      <Button key={a} size="small" onClick={() => runBatch(a, [...selected])}>
+                        {t("annun.batch", { action: actionWord(a) })}
+                      </Button>
+                    ))}
+                    <Input
+                      size="small"
+                      style={{ width: 120 }}
+                      placeholder={t("annun.tagPlaceholder")}
+                      value={batchTag}
+                      onChange={(e) => setBatchTag(e.target.value)}
+                      onPressEnter={() => {
+                        const tg = batchTag.trim()
+                        if (!tg) return
+                        for (const id of selected) {
+                          const r = repos.find((x) => x.id === id)
+                          if (r && !r.tags.includes(tg)) patchMeta(id, { tags: [...r.tags, tg] })
+                        }
+                        setBatchTag("")
+                      }}
+                    />
+                    <Input
+                      size="small"
+                      style={{ width: 190 }}
+                      placeholder={t("annun.execPlaceholder")}
+                      value={execCmd}
+                      onChange={(e) => setExecCmd(e.target.value)}
+                      onPressEnter={() => runExec(false)}
+                      title={t("annun.execTip")}
+                    />
+                    <Button size="small" onClick={() => runExec(false)} disabled={execCmd.trim() === ""}>
+                      {t("annun.run")}
+                    </Button>
+                    <Button size="small" type="text" onClick={() => runExec(true)} disabled={execCmd.trim() === ""} title={t("annun.dryRunTip")}>
+                      {t("annun.dryRun")}
+                    </Button>
+                    <Button size="small" type="text" onClick={() => setSelected(new Set())}>
+                      {t("annun.clear")}
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
+            {(() => {
+              const faves = active.filter((r) => r.favorite)
+              const browsing = !hasFilters && !showArchived
+              if (faves.length === 0 || !browsing) return null
               return (
-                <div className="rr-welcome">
-                  <div className="tt">{t("empty.configErrorTitle")}</div>
-                  <div className="ht">{t("empty.configErrorHint")}</div>
-                  <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
-                    <Button onClick={retryConfigStatus}>{t("common.retry")}</Button>
-                    <Button type="primary" ghost onClick={openScanSettings}>
+                <div className="rr-faves">
+                  <span className="hd">★ {t("fav.pinned")}</span>
+                  {faves.map((r) => (
+                    <button type="button" key={r.id} className="rr-fave" title={t("fav.openTip", { name: r.name })} onClick={() => openRepo(r.id, "editor")}>
+                      <span className="dot" style={{ background: `var(--${severityClass[repoSeverity(r)]})` }} />
+                      {r.name}
+                    </button>
+                  ))}
+                </div>
+              )
+            })()}
+            {sections === null ? (
+              <div className={repoLayout === "list" ? "rr-repo-list" : "rr-grid"}>
+                {visible.map(renderRepo)}
+              </div>
+            ) : (
+              sections.map(([group, rs]) => (
+                <section key={group}>
+                  <div className="rr-ghd">
+                    <span className="nm">{group}</span>
+                    <span className="ct">{t("board.count", { n: rs.length })}</span>
+                    <span className="ln" />
+                  </div>
+                  <div className={repoLayout === "list" ? "rr-repo-list" : "rr-grid"}>{rs.map(renderRepo)}</div>
+                </section>
+              ))
+            )}
+            {loadError !== null && <div className="rr-empty err">{loadError}</div>}
+            {/* 空状态：三态分流交给 resolveEmptyArea 纯函数（好单测）。要点是永远不能把
+                「不知道」显示成「首次运行」——loading（配置请求还没回来）和 configError（请求确实
+                失败了）都要有各自明确的展示，只有确知 hasRoots===false 才走欢迎页；任何一种都不能
+                导致主区域什么都不渲染 */}
+            {(() => {
+              const area = resolveEmptyArea({ loadError, scanning, hasRoots, reposCount: repos.length })
+              if (area === "hidden") return null
+              if (area === "loading") {
+                // 中性加载态：既不是欢迎页也不是空白，避免被误当成「你还没配置过」
+                return <div className="rr-empty">{t("common.loading")}</div>
+              }
+              if (area === "configError") {
+                return (
+                  <div className="rr-welcome">
+                    <div className="tt">{t("empty.configErrorTitle")}</div>
+                    <div className="ht">{t("empty.configErrorHint")}</div>
+                    <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
+                      <Button onClick={retryConfigStatus}>{t("common.retry")}</Button>
+                      <Button type="primary" ghost onClick={openScanSettings}>
+                        {t("empty.welcomeCta")}
+                      </Button>
+                    </div>
+                  </div>
+                )
+              }
+              if (area === "welcome") {
+                // 首次使用：明确还没配置任何扫描来源——引导用户添加扫描目录；
+                // 已配置但扫出 0 个仓库的场景走下面的「未发现仓库」，不能假装人家没配置过
+                return (
+                  <div className="rr-welcome">
+                    <div className="tt">{t("empty.welcomeTitle")}</div>
+                    <div className="ht">{t("empty.welcomeHint")}</div>
+                    <Button type="primary" onClick={openScanSettings}>
                       {t("empty.welcomeCta")}
                     </Button>
                   </div>
-                </div>
-              )
-            }
-            if (area === "welcome") {
-              // 首次使用：明确还没配置任何扫描来源——引导用户添加扫描目录；
-              // 已配置但扫出 0 个仓库的场景走下面的「未发现仓库」，不能假装人家没配置过
+                )
+              }
+              // area === "list"：已有卡片时这里什么都不必加；已知配置过但扫出 0 个/筛掉全部时给出对应文案
               return (
-                <div className="rr-welcome">
-                  <div className="tt">{t("empty.welcomeTitle")}</div>
-                  <div className="ht">{t("empty.welcomeHint")}</div>
-                  <Button type="primary" onClick={openScanSettings}>
-                    {t("empty.welcomeCta")}
-                  </Button>
-                </div>
+                visible.length === 0 && (
+                  <div className="rr-empty">
+                    {showArchived
+                      ? t("empty.noArchived")
+                      : hasFilters
+                        ? t("empty.noMatch")
+                        : t("empty.noRepos", { roots: scanRoots.join(" · ") })}
+                    {!showArchived && !hasFilters && repos.length === 0 && (
+                      <div>
+                        <Button type="link" onClick={openScanSettings}>{t("empty.editScanRoots")}</Button>
+                      </div>
+                    )}
+                  </div>
+                )
               )
-            }
-            // area === "list"：已有卡片时这里什么都不必加；已知配置过但扫出 0 个/筛掉全部时给出对应文案
-            return (
-              visible.length === 0 && (
-                <div className="rr-empty">
-                  {showArchived
-                    ? t("empty.noArchived")
-                    : hasFilters
-                      ? t("empty.noMatch")
-                      : t("empty.noRepos", { roots: scanRoots.join(" · ") })}
-                  {!showArchived && !hasFilters && repos.length === 0 && (
-                    <div>
-                      <Button type="link" onClick={openScanSettings}>{t("empty.editScanRoots")}</Button>
-                    </div>
-                  )}
-                </div>
-              )
-            )
-          })()}
+            })()}
+          </div>
         </main>
       )}
 

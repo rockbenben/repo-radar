@@ -111,11 +111,6 @@ export function CockpitHero({
         <h2>{t("home.needsYou")}</h2>
         <span className="rr-queue-count">{queue.length}</span>
         <div className="rr-home-actions">
-          {open && queue.length > PREVIEW_SIZE && (
-            <button type="button" className="rr-home-more" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
-              {expanded ? t("home.showLess") : t("home.showAll", { n: queue.length })}
-            </button>
-          )}
           <button type="button" className={`rr-home-refresh${refreshing ? " on" : ""}`} onClick={refresh} disabled={refreshing} title={t("home.refresh")} aria-label={t("home.refresh")}>
             ↻
           </button>
@@ -151,6 +146,11 @@ export function CockpitHero({
           </div>
         ))}
       </div>
+      {open && queue.length > PREVIEW_SIZE && (
+        <button type="button" className="rr-home-more" aria-expanded={expanded} aria-controls={queueId} onClick={() => setExpanded((v) => !v)}>
+          {expanded ? t("home.showLess") : t("home.showAll", { n: queue.length })}
+        </button>
+      )}
     </section>
   )
 }

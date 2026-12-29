@@ -2,6 +2,7 @@ import { Card, Checkbox, Dropdown, Popover } from "antd"
 import { type MouseEvent, memo, useEffect, useState } from "react"
 import { gt, useT } from "../i18n"
 import { errText } from "../lib/errText"
+import { repoSeverity, severityClass } from "../lib/filter"
 import { healthMessage } from "../lib/healthText"
 import { isSideBranch, langColor, remoteWeb } from "../lib/meta"
 import { relativeTime } from "../lib/time"
@@ -86,12 +87,6 @@ export interface RepoCardProps {
   onDismissSuspect: (id: string) => void
 }
 
-function severity(r: RepoStatus): "ok" | "warn" | "crit" {
-  if (r.error || r.health.some((h) => h.severity === "error")) return "crit"
-  if (r.health.some((h) => h.severity === "warn")) return "warn"
-  return "ok"
-}
-
 // 365 每日项目的三位编号是真实序列结构——拆出来做成仪表"频道号"，其余为项目名
 function splitName(name: string): [string, string] {
   const m = /^(\d{3})-(.+)$/.exec(name)
@@ -143,7 +138,7 @@ export const RepoCard = memo(function RepoCard({
   onDismissSuspect,
 }: RepoCardProps) {
   const t = useT()
-  const sev = severity(repo)
+  const sev = severityClass[repoSeverity(repo)]
   const [slot, baseName] = splitName(repo.name)
   // 必须算上 conflicted：只有冲突文件时 status --porcelain=v2 只有 u 行，staged/unstaged/untracked
   // 全是 0，漏掉它这张卡就一边显示「✓ clean」一边挂着红色「N 个文件处于冲突状态」chip。
@@ -291,7 +286,7 @@ export const RepoCard = memo(function RepoCard({
         )}
       </div>
 
-      {!compact && (
+      {!compact && (web || repo.tags.length > 0) && (
         <div className="rr-c-foot">
           {web && (
             <a className="rem" href={web.url} target="_blank" rel="noreferrer" onClick={stop} title={web.url}>

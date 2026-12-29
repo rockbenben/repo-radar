@@ -145,14 +145,15 @@ describe("applyFilter", () => {
   it("filters by severity", () => {
     const rs = [
       repo({ id: "e1", health: [{ rule: "conflicted", severity: "error", message: "x" }] }),
-      repo({ id: "e2", error: "broken" }),
+      repo({ id: "e2", error: "broken", health: [{ rule: "dirty", severity: "warn", message: "x" }] }),
       repo({ id: "w1", health: [{ rule: "dirty", severity: "warn", message: "x" }] }),
       repo({ id: "ok" }),
     ]
-    const f = (severity: "error" | "warn" | null) =>
+    const f = (severity: FilterState["severity"]) =>
       applyFilter(rs, { query: "", group: null, sort: "name", severity }).map((r) => r.id)
     expect(f("error").sort()).toEqual(["e1", "e2"])
     expect(f("warn")).toEqual(["w1"])
+    expect(f("ok")).toEqual(["ok"])
     expect(f(null)).toHaveLength(4)
   })
 })
