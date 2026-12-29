@@ -11,6 +11,7 @@ import { RepoCard } from "./components/RepoCard"
 import { ScanConfigEditor } from "./components/ScanConfigEditor"
 import { ScopeMark } from "./components/ScopeMark"
 import { SelIcon } from "./components/SelIcon"
+import { ariaModifier, modifier, ShortcutHelp } from "./components/ShortcutHelp"
 import { StashView } from "./components/StashView"
 import { StatePanel } from "./components/StatePanel"
 import { StatsView } from "./components/StatsView"
@@ -52,11 +53,12 @@ const JSON_HEADERS = { "content-type": "application/json" }
 // 是否已配置过扫描来源。挂载时和保存扫描目录后都要算一次，抽出来避免两处判断口径跑偏
 const configHasRoots = (c: { roots?: unknown[]; manualRepos?: unknown[] }) =>
   (c.roots?.length ?? 0) > 0 || (c.manualRepos?.length ?? 0) > 0
-const REPO_URL = "https://github.com/rockbenben/repo-radar"
+function activeDialog() {
+  return Array.from(document.querySelectorAll('[aria-modal="true"]')).find(el =>
+    !el.closest('[hidden], [aria-hidden="true"]') && el.closest<HTMLElement>(".ant-modal-wrap")?.style.display !== "none")
+}
 
-// 本应用 Windows 优先，快捷键按钮不该对着一枚 Mac 键帽发呆（A-T1）：非 Mac 显示 Ctrl。
-const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent)
-const KBD_MOD = IS_MAC ? "⌘" : "Ctrl"
+const REPO_URL = "https://github.com/rockbenben/repo-radar"
 
 // 批量/单仓库的 git 动作词。中文界面里把裸动词拼进句子会中英夹丝（「批量 push 完成」），
 // 过一张 action.* 表；en 及其余语言的 action.* 就是原动词，等价于不转。exec 等未收录动作原样返回。
@@ -159,6 +161,7 @@ export default function App({
   const [stashView, setStashView] = useState<{ repoId?: string } | null>(null)
   const showStash = stashView !== null
   const [output, setOutput] = useState<BatchProgress | null>(null)
+  const [helpOpen, setHelpOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [addMenuOpen, setAddMenuOpen] = useState(false)
   const addMenuTrigger = useRef<HTMLButtonElement>(null)
@@ -166,11 +169,11 @@ export default function App({
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general")
   // antd 隐藏弹窗时会缓存子组件。每次打开都让扫描编辑器从已保存配置开始。
   const [scanSettingsSession, setScanSettingsSession] = useState(0)
-  const openSettings = (tab: SettingsTab = settingsTab) => {
+  const openSettings = useCallback((tab: SettingsTab = settingsTab) => {
     setSettingsTab(tab)
     setScanSettingsSession((session) => session + 1)
     setSettingsOpen(true)
-  }
+  }, [settingsTab])
   const openScanSettings = () => openSettings("scan")
   // 是否已配置过扫描来源（roots 或手动仓库）：null=config 还没拉到。首次引导欢迎页只在
   // 明确「没配置过」时出现——配置了但扫出 0 个仓库的用户应看到「未发现仓库」而不是被当成新用户
@@ -421,17 +424,37 @@ export default function App({
     })
   }, [syncScanStatus, applyScanResult, rescan, addLog, actionWord])
 
+  useEffect(() => window.repoRadarWindow?.onTrayAction(lang, action => {
+    if (activeDialog()) return
+    if (action === "settings") openSettings()
+    else setPaletteOpen(true)
+  }), [lang, openSettings])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "k") return
-      const dialog = e.target instanceof Element && e.target.closest('[aria-modal="true"]')
-      if (dialog && !dialog.querySelector(".rr-palette-container")) return
+      if (e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey) return
+      const key = e.key.toLowerCase()
+      const mod = e.metaKey || e.ctrlKey
+      if (mod ? !["k", ",", "/"].includes(key) : key !== "/") return
+      const dialog = activeDialog()
+      if (dialog && !(mod && key === "k" && dialog.querySelector(".rr-palette-container"))) return
+      if (!mod) {
+        if (!(e.target instanceof Element) || e.target.closest('input, textarea, select, [contenteditable], [role="menu"]')) return
+        const input = document.querySelector<HTMLInputElement>(".rr-search input")
+        if (!input) return
+        e.preventDefault()
+        input.select()
+        return
+      }
       e.preventDefault()
-      if (!e.repeat) setPaletteOpen((v) => !v)
+      if (e.repeat) return
+      if (key === "k") setPaletteOpen(v => !v)
+      else if (key === ",") openSettings()
+      else setHelpOpen(true)
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [])
+  }, [openSettings])
 
   useLayoutEffect(() => {
     savePref("repoLayout", repoLayout)
@@ -1275,8 +1298,16 @@ export default function App({
               style={{ display: "none" }}
               onChange={importManifestFile}
             />
+            <Button className="rr-gear" aria-label={t("keys.title")} aria-haspopup="dialog"
+              aria-keyshortcuts={`${ariaModifier}+/`} title={`${t("keys.title")} (${modifier} /)`} onClick={() => setHelpOpen(true)}>
+              <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" fill="none" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+                <rect x="2" y="5" width="20" height="14" rx="3" />
+                <path d="M6 9h.2M10 9h.2M14 9h.2M18 9h.2M6 12h.2M10 12h.2M14 12h.2M18 12h.2M8 15h8" />
+              </svg>
+            </Button>
             <Button
               className="rr-gear"
+              aria-keyshortcuts={`${ariaModifier}+,`}
               aria-label={t("settings.title")}
               aria-haspopup="dialog"
               /* 高亮只标「用户自己额外开的后台行为」。文件监听改成默认关闭之后它也算一个——
@@ -1287,7 +1318,7 @@ export default function App({
               /* 图标按钮没有可读文字，tooltip 就是它的名字，说清「点了会发生什么」即可。
                  原来那条是「设置：主题 · 自动扫描 · 定时拉取 · 提醒」——枚举了 4 项而设置里现在有十来项，
                  还把「GitHub 提醒」称作「提醒」，界面上同一个东西两个叫法 */
-              title={t("settings.title")}
+              title={`${t("settings.title")} (${modifier} ,)`}
               onClick={() => openSettings()}
             >
               ⚙
@@ -1793,10 +1824,11 @@ export default function App({
                     }
                     placeholder={t("bar.search")}
                     className="rr-search"
+                    aria-keyshortcuts="/"
                     aria-label={t("bar.search")}
                   />
-                  <Button size="small" type="text" className="rr-kbd" onClick={() => setPaletteOpen(true)} aria-label={t("bar.paletteTip")} aria-haspopup="dialog" title={t("bar.paletteTip")}>
-                    {KBD_MOD} K
+                  <Button size="small" type="text" className="rr-kbd" onClick={() => setPaletteOpen(true)} aria-label={t("palette.title")} aria-keyshortcuts={`${ariaModifier}+K`} aria-haspopup="dialog" title={`${t("palette.title")} (${modifier} K)`}>
+                    {modifier} K
                   </Button>
                 </div>
                 <div className="rr-list-controls">
@@ -1992,6 +2024,7 @@ export default function App({
         />
       )}
 
+      {helpOpen && <ShortcutHelp onClose={() => setHelpOpen(false)} />}
       <CommandPalette open={paletteOpen} repos={active} onClose={() => setPaletteOpen(false)} onOpen={openRepo} onCopyPath={copyPath} />
 
       {project && (

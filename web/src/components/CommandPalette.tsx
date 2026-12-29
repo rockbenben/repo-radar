@@ -4,6 +4,7 @@ import { useT } from "../i18n"
 import { repoSeverity, severityClass } from "../lib/filter"
 import { remoteWeb } from "../lib/meta"
 import type { RepoStatus } from "../types"
+import { PaletteHints } from "./ShortcutHelp"
 import { StatePanel } from "./StatePanel"
 
 export function CommandPalette({
@@ -154,7 +155,7 @@ export function CommandPalette({
           )}
         </div>
       )}
-      <div className="rr-palette-hint">{t("palette.hint")}</div>
+      <PaletteHints />
     </Modal>
   )
 }

@@ -1,5 +1,5 @@
 import { join } from "node:path"
-import { type AppDetailsOptions, BrowserWindow, nativeTheme, screen, shell } from "electron"
+import { type AppDetailsOptions, BrowserWindow, Menu, nativeTheme, screen, shell } from "electron"
 import { TITLE_BAR_THEME, titleBarOverlay } from "./titlebar"
 import { loadState, MIN_HEIGHT, MIN_WIDTH, saveState, type WindowState } from "./window-state"
 
@@ -100,6 +100,7 @@ export interface WindowOptions {
   stateFile: string
   iconPath: string
   taskbarDetails?: AppDetailsOptions
+  onTrayReady?: (lang: string) => void
   isQuitting: () => boolean
   hideOnClose: boolean // false 时关窗即真正关闭（Linux；见 main.ts 里的取舍说明）
 }
@@ -126,9 +127,6 @@ export function saveWindowState(win: BrowserWindow, stateFile: string): void {
   saveState(stateFile, next)
 }
 
-/**
- * 前端通过本地 HTTP 访问后端。Windows 的 preload 仅同步原生标题栏配色。
- */
 export function createWindow(options: WindowOptions): BrowserWindow {
   const { url, stateFile, iconPath, isQuitting, hideOnClose } = options
   const primary = screen.getPrimaryDisplay()
@@ -153,7 +151,7 @@ export function createWindow(options: WindowOptions): BrowserWindow {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      ...(integratedTitleBar && { preload: join(__dirname, "preload.cjs") }),
+      preload: join(__dirname, "preload.cjs"),
     },
   })
   // Windows 任务栏组使用 Shell 窗口属性，独立于 BrowserWindow 的 icon。
@@ -168,18 +166,29 @@ export function createWindow(options: WindowOptions): BrowserWindow {
   // 既是功能倒退（用户到不了系统浏览器），也是安全边界缺口（该窗口仍能任意导航、加载任意站点）。
   // baseUrl 用调用方传入的 url 派生，dev（5173）与 prod（17420）都能正确算作「站内」。
   const baseUrl = new URL(url).origin
-  if (integratedTitleBar) {
-    win.webContents.on("ipc-message", (event, channel, mode: unknown) => {
-      const frame = event.senderFrame
-      if (
-        channel === TITLE_BAR_THEME && frame?.parent === null && isSameOrigin(frame.url, baseUrl) &&
-        (mode === "light" || mode === "dark")
-      ) {
-        win.setTitleBarOverlay(titleBarOverlay(mode))
-        win.setBackgroundColor(WINDOW_BACKGROUND[mode])
-      }
-    })
-  }
+  win.webContents.on("ipc-message", (event, channel, value: unknown) => {
+    const frame = event.senderFrame
+    if (frame?.parent !== null || !isSameOrigin(frame.url, baseUrl)) return
+    if (channel === "repo-radar:tray-ready" && typeof value === "string") options.onTrayReady?.(value)
+    if (integratedTitleBar && channel === TITLE_BAR_THEME && (value === "light" || value === "dark")) {
+      win.setTitleBarOverlay(titleBarOverlay(value))
+      win.setBackgroundColor(WINDOW_BACKGROUND[value])
+    }
+  })
+  win.webContents.on("context-menu", (_event, { isEditable, selectionText, editFlags }) => {
+    if (!isEditable && !selectionText) return
+    const items: Electron.MenuItemConstructorOptions[] = isEditable ? [
+      { role: "undo", enabled: editFlags.canUndo },
+      { role: "redo", enabled: editFlags.canRedo },
+      { type: "separator" },
+      { role: "cut", enabled: editFlags.canCut },
+      { role: "copy", enabled: editFlags.canCopy },
+      { role: "paste", enabled: editFlags.canPaste },
+      { type: "separator" },
+      { role: "selectAll", enabled: editFlags.canSelectAll },
+    ] : [{ role: "copy", enabled: editFlags.canCopy }]
+    Menu.buildFromTemplate(items).popup({ window: win })
+  })
   win.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
     void openExternalIfAllowed(targetUrl)
     return { action: "deny" }

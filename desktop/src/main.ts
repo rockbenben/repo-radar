@@ -1,6 +1,6 @@
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { app, type BrowserWindow, dialog, Menu, session, shell, type Tray } from "electron"
+import { app, type BrowserWindow, dialog, Menu, session, shell } from "electron"
 // CI 在编译前将发布版本写入根 package.json，esbuild 将其内联进主进程。
 import { version as appVersion } from "../../package.json"
 import { createBackend } from "../../server/src/backend"
@@ -10,7 +10,7 @@ import { DEFAULT_PORT, PORT, PORT_IS_EXPLICIT } from "../../server/src/port"
 import { autostartExtra, cleanupLegacyEntries } from "./autostart"
 import { startsHidden } from "./cli"
 import { resolveConfigFile } from "./config-path"
-import { mainT } from "./i18n"
+import { mainT, resolveLang } from "./i18n"
 import { showNotification, summarizeInboxChanges } from "./notify"
 import { createQuit } from "./quit"
 import { createTray } from "./tray"
@@ -139,7 +139,35 @@ const manualUpdates = process.platform === "darwin"
 // 配合下面「拿不到锁就直接退场、不调用」的写法，确保输掉竞争的进程不会跑到这些有副作用的代码。
 function bootstrap(): void {
   let mainWindow: BrowserWindow | null = null
-  let tray: Tray | null = null
+  let tray: ReturnType<typeof createTray> | null = null
+  let uiLocale: string | undefined
+  let trayReady = false
+  let pendingAction: "settings" | "palette" | null = null
+  const trayLabels = () => {
+    const t = (key: string, params?: Record<string, number>) => mainT(uiLocale ?? app.getLocale(), key, params)
+    return {
+      show: t("tray.show"),
+      settings: t("settings.title"),
+      palette: t("palette.title"),
+      rescan: t("bar.rescan"),
+      scanning: t("bar.scanning"),
+      scanComplete: (n: number) => t("scan.complete", { n }),
+      scanFailed: t("scan.failed"),
+      checkUpdate: t(manualUpdates ? "update.openReleases" : "settings.checkUpdatesNowBtn"),
+      openLogs: t("tray.openLogs"),
+      quit: t("settings.quit"),
+    }
+  }
+  function deliverAction() {
+    if (!pendingAction || !trayReady || !mainWindow || mainWindow.isDestroyed() || quitting) return
+    mainWindow.webContents.send("repo-radar:tray-action", pendingAction)
+    pendingAction = null
+  }
+  async function openFromTray(action: "settings" | "palette") {
+    pendingAction = action
+    await showWindow()
+    deliverAction()
+  }
   let quitting = false // 只有走 quit() 才置真；窗口的 close 处理器靠它区分「隐藏」与「真退出」
   // 启动时那次自动检查的定时器。退出时必须清掉：定时器没清会让进程在收尾之后还赖着
   let updateTimer: NodeJS.Timeout | null = null
@@ -186,7 +214,17 @@ function bootstrap(): void {
       mainWindow.focus()
       return
     }
+    trayReady = false
     mainWindow = createWindow({
+      onTrayReady(lang) {
+        const locale = resolveLang(lang)
+        if (locale !== uiLocale) {
+          uiLocale = locale
+          tray?.updateLabels(trayLabels())
+        }
+        trayReady = true
+        deliverAction()
+      },
       url: isDev ? "http://127.0.0.1:5173" : `http://127.0.0.1:${backend.port}`,
       stateFile: windowStateFile,
       iconPath: windowsIconPath ?? appIconPath,
@@ -198,6 +236,9 @@ function bootstrap(): void {
       } : undefined,
       isQuitting: () => quitting,
       hideOnClose,
+    })
+    mainWindow.webContents.on("did-start-navigation", (details) => {
+      if (details.isMainFrame && !details.isSameDocument) trayReady = false
     })
   }
 
@@ -234,7 +275,7 @@ function bootstrap(): void {
         const win = mainWindow
         const options = {
           properties: ["openDirectory" as const],
-          title: mainT(app.getLocale(), "roots.pick"),
+          title: mainT(uiLocale ?? app.getLocale(), "roots.pick"),
         }
         const result =
           win && !win.isDestroyed() ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
@@ -279,7 +320,7 @@ function bootstrap(): void {
       /* 配置损坏时按「关」处理：宁可不弹，也不能让一个坏文件把通知变成骚扰 */
     }
     if (!enabled) return
-    const content = summarizeInboxChanges(changes)
+    const content = summarizeInboxChanges(changes, uiLocale ?? app.getLocale())
     if (content) {
       showNotification(content, appIconPath, (url) => {
         void shell.openExternal(url).catch(() => showWindow())
@@ -405,18 +446,20 @@ function bootstrap(): void {
         trayIconPath,
         {
           show: () => void showWindow(),
-          rescan: () => void fetch(`http://127.0.0.1:${backend.port}/api/scan`, { method: "POST" }).catch(() => {}),
+          settings: () => void openFromTray("settings"),
+          palette: () => void openFromTray("palette"),
+          rescan: async () => {
+            const response = await fetch(`http://127.0.0.1:${backend.port}/api/scan`, { method: "POST" })
+            if (!response.ok) throw new Error(`HTTP ${response.status}`)
+            const repos: unknown = await response.json()
+            if (!Array.isArray(repos)) throw new Error("Invalid scan result")
+            return repos.length
+          },
           openLogs: () => void shell.openPath(logFilePath(configDir)),
-          checkUpdate: () => void checkForUpdates({ getWindow: () => mainWindow }, true),
+          checkUpdate: () => void checkForUpdates({ getWindow: () => mainWindow }, true, uiLocale),
           quit: () => void quit(),
         },
-        {
-          show: mainT(app.getLocale(), "tray.show"),
-          rescan: mainT(app.getLocale(), "bar.rescan"),
-          checkUpdate: mainT(app.getLocale(), manualUpdates ? "update.openReleases" : "settings.checkUpdatesNowBtn"),
-          openLogs: mainT(app.getLocale(), "tray.openLogs"),
-          quit: mainT(app.getLocale(), "settings.quitBtn"),
-        },
+        trayLabels(),
       )
       // 启动时检查一次有没有新版本。**默认关闭**（config.checkUpdates），开关在设置面板里；
       // 用户不打开它就一次网络请求都不发——这个应用是本地优先的，联网得用户自己点头。

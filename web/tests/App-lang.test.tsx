@@ -198,7 +198,7 @@ it("offers the release page instead of an automatic-update toggle on macOS", asy
   stubFetch([], true)
   render(<Harness />)
   switchToEnglish()
-  act(() => screen.getByTitle("Settings").click())
+  act(() => screen.getByRole("button", { name: "Settings" }).click())
   fireEvent.click(await screen.findByRole("button", { name: "System" }))
   const button = await screen.findByRole("button", { name: "Open releases" })
   expect(screen.queryByRole("switch", { name: "Check for new versions" })).toBeNull()
@@ -209,7 +209,7 @@ it("offers the release page instead of an automatic-update toggle on macOS", asy
 it("saves a custom remote refresh interval independently of automatic pull", async () => {
   stubFetch([])
   render(<Harness />)
-  act(() => screen.getByTitle("设置").click())
+  act(() => screen.getByRole("button", { name: "设置" }).click())
   fireEvent.click(await screen.findByRole("button", { name: "联网与提醒" }))
   const interval = await screen.findByRole("spinbutton", { name: "远程刷新间隔（分钟）" })
   await waitFor(() => expect((interval as HTMLInputElement).disabled).toBe(false))
@@ -226,7 +226,7 @@ it("saves a custom remote refresh interval independently of automatic pull", asy
 it("enables auto-pull without entering an interval and shows the saved shared schedule", async () => {
   stubFetch([])
   render(<Harness />)
-  act(() => screen.getByTitle("设置").click())
+  act(() => screen.getByRole("button", { name: "设置" }).click())
   fireEvent.click(await screen.findByRole("button", { name: "联网与提醒" }))
   const toggle = await screen.findByRole("switch", { name: "自动拉取" })
   await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false))
@@ -351,4 +351,50 @@ it("retains the last scan on error and offers an inline retry", async () => {
   fireEvent.click(screen.getByRole("button", { name: /重\s*试/ }))
   await screen.findByText("扫描完成，共 1 个仓库")
   expect(screen.queryByText("扫描失败")).toBeNull()
+})
+
+it("routes a repository context action to the clicked card without opening its details", async () => {
+  stubFetch([repo({}), repo({ id: "r2", name: "second", path: "D:\\repos\\second" })])
+  render(<Harness />)
+  fireEvent.contextMenu(await screen.findByRole("button", { name: "second" }))
+  const menu = within(await screen.findByRole("menu"))
+  expect(menu.getByText("D:\\repos\\second")).toBeTruthy()
+  fireEvent.click(menu.getByText("用终端打开"))
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/repos/r2/open", expect.objectContaining({
+    body: JSON.stringify({ target: "terminal" }),
+  })))
+  expect(screen.queryByRole("dialog")).toBeNull()
+})
+
+it("preserves typed slashes and ignores composing input when opening shortcut help", async () => {
+  stubFetch([repo({})])
+  render(<Harness />)
+  await screen.findByRole("checkbox", { name: "demo" })
+  const input = document.querySelector<HTMLInputElement>(".rr-search input")!
+  expect(fireEvent.keyDown(input, { key: "/" })).toBe(true)
+  fireEvent.keyDown(input, { key: "/", ctrlKey: true, isComposing: true })
+  expect(screen.queryByRole("dialog")).toBeNull()
+  fireEvent.keyDown(input, { key: "/", ctrlKey: true })
+  const help = await screen.findByRole("dialog")
+  expect(within(help).getAllByText("键盘快捷键").length).toBeGreaterThan(0)
+  expect(within(help).getByText("F10")).toBeTruthy()
+  fireEvent.keyDown(help, { key: ",", ctrlKey: true })
+  expect(screen.queryByRole("dialog", { name: "设置" })).toBeNull()
+})
+
+it("leaves an active settings form intact when the tray asks to open the palette", async () => {
+  stubFetch([])
+  const onTrayAction = vi.fn(() => vi.fn())
+  window.repoRadarWindow = { setTheme: vi.fn(), onTrayAction }
+  try {
+    render(<Harness />)
+    expect(onTrayAction).toHaveBeenCalledWith("zh-Hans", expect.any(Function))
+    const handler = vi.mocked(window.repoRadarWindow.onTrayAction).mock.calls.at(-1)![1]
+    act(() => handler("settings"))
+    await screen.findByRole("dialog", { name: "设置" })
+    act(() => handler("palette"))
+    expect(screen.queryByRole("dialog", { name: "命令面板" })).toBeNull()
+  } finally {
+    delete window.repoRadarWindow
+  }
 })

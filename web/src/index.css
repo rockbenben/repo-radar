@@ -147,14 +147,32 @@ body{margin:0;background:var(--ink);color:var(--text);font-family:var(--sans);
 .rr-palette-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;border-top:1px solid var(--line);margin-top:10px;padding-top:12px}
 .rr-palette-actions bdi{flex:1 1 120px;color:var(--sig);font-size:13px}
 .rr-palette-actions .ant-btn{padding-inline:10px}
-.rr-palette-hint{padding-top:10px;font-size:12px;color:var(--dim)}
+.rr-palette-hint,.rr-palette-hint span,.rr-key-row,.rr-key-row span[dir]{display:flex;align-items:center;gap:6px}
+.rr-palette-hint{flex-wrap:wrap;gap:8px 16px;padding-top:13px;font-size:12px;color:var(--dim)}
+.rr-palette-hint kbd,.rr-key-row kbd{font:600 12px/1.5 var(--mono);min-width:22px;text-align:center;padding:1px 6px;
+  color:var(--hi);background:var(--panel2);border:1px solid var(--line);border-bottom-width:2px;border-radius:5px}
+.rr-shortcuts section+section{border-top:1px solid var(--line);margin-top:14px;padding-top:14px}
+.rr-shortcuts h3{color:var(--sig);font-size:13px;margin:0 0 6px}
+.rr-key-row{justify-content:space-between;min-height:36px;gap:14px;color:var(--text)}
+.rr-key-row span[dir]{flex:none}
+.rr-shortcuts .rr-palette-hint{padding-top:4px}
+.rr-repo-menu .ant-dropdown-menu{min-width:min(240px,86vw);max-width:min(310px,90vw);padding:5px;
+  border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:0 6px 20px color-mix(in srgb,var(--shadow) 45%,transparent)}
+.rr-repo-menu .ant-dropdown-menu .ant-dropdown-menu-item-group-list{margin-inline:0;padding:0}
+.rr-repo-menu .ant-dropdown-menu .ant-dropdown-menu-item svg{flex:none;margin-inline-end:10px}
+.rr-repo-menu .ant-dropdown-menu .ant-dropdown-menu-item{padding:7px 11px;border-radius:7px;color:var(--text);font-size:13px;white-space:normal}
+.rr-repo-menu .ant-dropdown-menu .ant-dropdown-menu-item-active{background:var(--accent-soft);color:var(--sig)}
+.rr-menu-repo{display:grid;gap:3px;border-bottom:1px solid var(--line);padding-bottom:10px;max-width:260px}
+.rr-menu-repo bdi{font-size:14px;font-weight:650;color:var(--hi);overflow-wrap:anywhere}
+.rr-menu-repo span{font:12px/1.5 var(--mono);color:var(--dim);overflow-wrap:anywhere}
+.rr-c-rail .rr-row-action{border:0;min-width:29px;font-size:16px;line-height:1}
 @media (max-width:620px){
   .rr-palette-branch{display:none}
   .rr-palette-actions bdi{flex-basis:100%}
   .rr-palette-actions .ant-btn{padding-inline:7px}
 }
 @media (max-height:460px){
-  .rr-palette-hint{display:none}
+  .rr-palette-body .rr-palette-hint{display:none}
   .rr-palette-item{padding-block:5px}
 }
 

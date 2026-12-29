@@ -1,15 +1,13 @@
 import { Notification } from "electron"
 import type { InboxChange } from "../../server/src/backend"
 import { githubInboxUrl } from "../../shared/src/github"
+import { mainT } from "./i18n"
 
 /**
  * 「等我的」新增时的系统通知。
  *
  * 判定与文案是纯函数，Electron 只在最外层出现——通知这种东西不好手动复现（要等真有新 PR），
  * 所以规则必须能被测试钉死。
- *
- * 文案刻意不含任何散文：主进程读不到用户选的界面语言（语言只存在浏览器 localStorage 里），
- * 而「仓库名 + PR +2 · CI ✗」这种形式在任何语言下都读得懂，也就不必为通知再引入一套 i18n。
  *
  * 已知盲区（刻意接受，不去修）：判定用的是计数差而不是 id 集合差。同一轮里如果「合并了 1 个 PR
  * 又新开了 1 个 PR」，前后总数不变，delta 为 0，永远不会提醒——这是按计数而非按 id 集合差分的
@@ -24,10 +22,10 @@ export interface NotificationContent {
 }
 
 const MAX_REPOS = 3 // 超出部分折叠成 +N：通知栏宽度有限，列太多等于什么都没说
-type NotificationItem = { text: string; url: string; time: number }
+type NotificationItem = { text: string; destination: string; url: string; time: number }
 
 /** 单个仓库的新增摘要；没有任何「新增」时返回 null */
-function summarizeOne(change: InboxChange) {
+function summarizeOne(change: InboxChange, locale: string) {
   // 首次拿到该仓库的缓存：此时全部条目都是「新」的，弹出来等于把历史积压全倒给用户
   if (change.before === null) return null
   const parts: NotificationItem[] = []
@@ -43,12 +41,22 @@ function summarizeOne(change: InboxChange) {
     if (prs > 0) {
       const latest = change.after.latestPr
       const target = latest?.number !== change.before.latestPr?.number ? latest : null
-      parts.push({ text: `PR +${prs}`, url: githubInboxUrl(change.slug, "pr", target?.number), time: Date.parse(target?.createdAt ?? "") || 0 })
+      parts.push({
+        text: `PR +${prs}`,
+        destination: target ? `PR #${target.number}` : "PR",
+        url: githubInboxUrl(change.slug, "pr", target?.number),
+        time: Date.parse(target?.createdAt ?? "") || 0,
+      })
     }
     if (issues > 0) {
       const latest = change.after.latestIssue
       const target = latest?.number !== change.before.latestIssue?.number ? latest : null
-      parts.push({ text: `Issue +${issues}`, url: githubInboxUrl(change.slug, "issue", target?.number), time: Date.parse(target?.createdAt ?? "") || 0 })
+      parts.push({
+        text: `Issue +${issues}`,
+        destination: target ? `Issue #${target.number}` : "Issue",
+        url: githubInboxUrl(change.slug, "issue", target?.number),
+        time: Date.parse(target?.createdAt ?? "") || 0,
+      })
     }
   }
 
@@ -67,44 +75,40 @@ function summarizeOne(change: InboxChange) {
       change.before.ciSha !== change.after.ciSha
     if (isCiStatusFlipped || isNewCommitWithFailure) {
       parts.push({
-        text: "CI ✗",
+        text: mainT(locale, "notify.ciFailed"),
+        destination: "CI",
         url: githubInboxUrl(change.slug, "ci", change.after.ciSha),
         time: Date.parse(change.after.ciCommittedAt ?? "") || 0,
       })
     }
   }
   if (parts.length === 0) return null
-  const target = parts.reduce((latest, item) => item.time > latest.time ? item : latest)
+  parts.sort((a, b) => b.time - a.time)
   return {
     name: change.name,
     text: parts.map((item) => item.text).join(" · "),
-    url: target.url,
-    time: target.time,
+    target: parts[0],
   }
 }
 
-export function summarizeInboxChanges(changes: InboxChange[]): NotificationContent | null {
+export function summarizeInboxChanges(changes: InboxChange[], locale = "en"): NotificationContent | null {
   const withNews = changes
-    .map(summarizeOne)
+    .map((change) => summarizeOne(change, locale))
     .filter((summary) => summary !== null)
+    .sort((a, b) => a.name.localeCompare(b.name))
 
   if (withNews.length === 0) return null
-  // 单个仓库时把名字提到标题，正文只留变化——一眼就知道是哪个仓库的什么事
-  if (withNews.length === 1) {
-    const { name, text, url } = withNews[0]
-    return { title: name, body: text, url }
+  const primary = withNews.reduce((latest, item) => item.target.time > latest.target.time ? item : latest)
+  const others = withNews.filter((item) => item !== primary).slice(0, MAX_REPOS - 1)
+    .map((item) => `${item.name} · ${item.text}`)
+  const rest = withNews.length - MAX_REPOS
+  if (rest > 0) others.push(mainT(locale, "notify.more", { n: rest }))
+  const action = `${mainT(locale, "notify.open")} · ${primary.target.destination}`
+  return {
+    title: `${primary.name} · ${primary.text}`,
+    body: others.length ? `${action}\n${others.join("  •  ")}` : action,
+    url: primary.target.url,
   }
-
-  // 截断到 MAX_REPOS 前先按仓库名排序：changes 的顺序是本轮并发拉取的完成顺序，每轮都可能不同——
-  // 不排序的话「截断后留哪 3 个」是不确定的。字典序不追求语义，只要求跨轮次稳定
-  const sorted = [...withNews].sort((a, b) => a.name.localeCompare(b.name))
-  const target = sorted.reduce((latest, item) => item.time > latest.time ? item : latest)
-  // 把点击目标列在正文里，即使其余仓库因长度限制折叠。
-  const shown = [target, ...sorted.filter((item) => item !== target)].slice(0, MAX_REPOS)
-  const body = shown.map((x) => `${x.name}: ${x.text}`)
-  const rest = sorted.length - shown.length
-  if (rest > 0) body.push(`+${rest}`)
-  return { title: "repo-radar", body: body.join(" · "), url: target.url }
 }
 
 /**
