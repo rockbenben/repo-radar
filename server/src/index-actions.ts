@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto"
-import { lstat } from "node:fs/promises"
+import { copyFile, lstat, mkdir, mkdtemp, open, rename, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { GitError, readWorktree, runGit } from "./git"
 import type { IndexState } from "./types"
 
-async function mergeActive(path: string): Promise<boolean> {
-  const { gitDir } = await readWorktree(path)
+async function mergeActive(gitDir: string): Promise<boolean> {
   try {
     await lstat(join(gitDir, "MERGE_HEAD"))
     return true
@@ -15,10 +15,10 @@ async function mergeActive(path: string): Promise<boolean> {
   }
 }
 
-export async function readIndex(path: string): Promise<IndexState> {
+export async function readStatus(path: string, gitDir?: string): Promise<IndexState> {
   const [{ stdout }, merging] = await Promise.all([
     runGit(path, ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--no-renames", "-z", "--untracked-files=all"]),
-    mergeActive(path),
+    gitDir ? mergeActive(gitDir) : readWorktree(path).then(location => mergeActive(location.gitDir)),
   ])
   const state: IndexState = {
     revision: "",
@@ -53,6 +53,56 @@ export async function readIndex(path: string): Promise<IndexState> {
   index.update(JSON.stringify([state.branch, state.head, merging]))
   state.revision = `${index.digest("hex")}.${worktree.digest("hex")}`
   return state
+}
+
+// Preview objects stay outside the repo. For commits, hold Git’s index lock until
+// the exact private index checked by write-tree has been committed and installed.
+export async function withSnapshot<T>(
+  path: string, mode: "preview" | "commit",
+  use: (state: IndexState, env: Record<string, string>, tree?: string) => Promise<T>,
+): Promise<T> {
+  const { gitDir, commonDir } = await readWorktree(path)
+  const index = join(gitDir, "index")
+  const lock = `${index}.lock`
+  const writing = mode === "commit"
+  const dir = await mkdtemp(join(writing ? gitDir : tmpdir(), "rr-index-"))
+  const env: Record<string, string> = { GIT_INDEX_FILE: join(dir, "index") }
+  let locked = false
+  try {
+    if (writing) {
+      const handle = await open(lock, "wx")
+      locked = true
+      await handle.close()
+    }
+    const state = await readStatus(path, gitDir)
+    if (state.conflicted.length || state.merging) return await use(state, {})
+    if (!writing) {
+      env.GIT_CONFIG_COUNT = "1"
+      env.GIT_CONFIG_KEY_0 = "core.hooksPath"
+      env.GIT_CONFIG_VALUE_0 = join(dir, "no-hooks")
+      env.GIT_OBJECT_DIRECTORY = join(dir, "objects")
+      await mkdir(env.GIT_OBJECT_DIRECTORY)
+      env.GIT_ALTERNATE_OBJECT_DIRECTORIES = JSON.stringify(join(commonDir, "objects"))
+    }
+    try {
+      await copyFile(index, env.GIT_INDEX_FILE)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT" || state.head) throw err
+    }
+    await runGit(path, ["add", "-A"], 120_000, env)
+    const tree = (await runGit(path, ["write-tree"], undefined, env)).stdout.trim()
+    state.revision += `.${tree}`
+    const result = await use(state, env, tree)
+    if (writing) await rename(env.GIT_INDEX_FILE, index)
+    return result
+  } finally {
+    if (locked) await rm(lock, { force: true })
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+export function readIndex(path: string): Promise<IndexState> {
+  return withSnapshot(path, "preview", async state => state)
 }
 
 export function matchesRevision(state: IndexState, revision: string, scope: "staged" | "all"): boolean {

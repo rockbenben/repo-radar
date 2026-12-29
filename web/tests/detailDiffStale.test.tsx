@@ -63,7 +63,7 @@ function stubFetch(diffBody: () => string): { diffCalls: () => number } {
       const u = String(url)
       if (u.includes("/diff")) {
         diffCalls++
-        return new Response(JSON.stringify({ diff: diffBody(), untracked: [] }), { status: 200 })
+        return new Response(JSON.stringify({ diff: diffBody(), untracked: [], revision: "v1" }), { status: 200 })
       }
       const body = u.includes("/heatmap") ? { days: [] } : { recentCommits: [], stashes: [], branches: [], remoteBranches: [] }
       return new Response(JSON.stringify(body), { status: 200 })
@@ -84,7 +84,7 @@ function stubDeferredFetch(): { settle: ((body: string) => void)[] } {
       const u = String(url)
       if (u.includes("/diff")) {
         return new Promise<Response>((resolve) => {
-          settle.push((body) => resolve(new Response(JSON.stringify({ diff: body, untracked: [] }), { status: 200 })))
+          settle.push((body) => resolve(new Response(JSON.stringify({ diff: body, untracked: [], revision: "v1" }), { status: 200 })))
         })
       }
       const body = u.includes("/heatmap") ? { days: [] } : { recentCommits: [], stashes: [], branches: [], remoteBranches: [] }
@@ -315,22 +315,42 @@ describe("卡片「⋯」预览的最近提交", () => {
 
 it("shows a read error and retries a failed diff request", async () => {
   let diffCalls = 0
-  vi.stubGlobal("fetch", vi.fn(async (url: unknown) => {
+  const posts: string[] = []
+  let fail!: () => void
+  vi.stubGlobal("fetch", vi.fn(async (url: unknown, init?: RequestInit) => {
     const path = String(url)
+    if (init?.method === "POST") {
+      posts.push(JSON.parse(String(init.body)).revision)
+      return Response.json({ ok: true })
+    }
+    if (path.endsWith("/index")) return Response.json({ ...emptyIndex, unstaged: ["a.ts"] })
     if (path.endsWith("/diff")) {
-      if (++diffCalls === 1) return new Response(null, { status: 500 })
-      return Response.json({ diff: "+recovered", untracked: [] })
+      if (++diffCalls === 1) return new Promise<Response>(resolve => {
+        fail = () => resolve(new Response(null, { status: 500 }))
+      })
+      return Response.json({ diff: "+recovered", untracked: [], revision: "recovered" })
     }
     return Response.json(path.includes("/heatmap")
       ? { days: [] }
       : { recentCommits: [], stashes: [], branches: [], remoteBranches: [] })
   }))
   render(panel(stub(dirty(1))))
+  await screen.findByRole("button", { name: "暂存 · a.ts" })
+  const input = screen.getByLabelText(/提交信息/)
+  fireEvent.change(input, { target: { value: "Review" } })
+  const submit = () => fireEvent.keyDown(input, { key: "Enter", ctrlKey: true })
   fireEvent.click(await screen.findByText("查看 diff"))
+  submit()
+  expect(posts).toEqual([])
+  fail()
   expect(await screen.findByText(/HTTP 500/)).toBeTruthy()
+  submit()
+  expect(posts).toEqual([])
   fireEvent.click(await screen.findByRole("button", { name: "重试" }))
   expect(await screen.findByText("+recovered")).toBeTruthy()
   expect(diffCalls).toBe(2)
+  submit()
+  await waitFor(() => expect(posts).toEqual(["recovered"]))
 })
 
 it("does not label a failed detail request as an empty repository", async () => {
@@ -355,34 +375,42 @@ it("reviews tracked and untracked files without narrowing the scope of the commi
     "@@ -12 +12 @@", "-const before = 1", "+const after = 2",
     "diff --git a/docs.txt b/docs.txt", "--- a/docs.txt", "+++ b/docs.txt",
     "@@ -1 +1 @@", "-before docs", "+after docs",
+    "diff --git a/new.txt b/new.txt", "new file mode 100644", "--- /dev/null", "+++ b/new.txt",
+    "@@ -0,0 +1 @@", "+fresh content", "… (diff 已截断)",
   ].join("\n")
+  const untracked = ["new.txt", "notes.md"]
   const posts: unknown[] = []
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-    if (url.endsWith("/index")) return Response.json({ ...emptyIndex, unstaged: ["index.ts", "docs.txt"], untracked: ["notes.md"] })
-    if (url.endsWith("/diff")) return Response.json({ diff: patch, untracked: ["notes.md"] })
+    if (url.endsWith("/index")) return Response.json({ ...emptyIndex, unstaged: ["index.ts", "docs.txt"], untracked })
+    if (url.endsWith("/diff")) return Response.json({ diff: patch, untracked, revision: "reviewed" })
     if (init?.method === "POST") {
       posts.push(JSON.parse(String(init.body)))
       return Response.json({ ok: true })
     }
     return Response.json(url.includes("/heatmap") ? { days: [] } : { branches: [], remoteBranches: [], stashes: [], recentCommits: [] })
   }))
-  render(panel(stub({ ...dirty(2), untracked: 1 })))
+  render(panel(stub({ ...dirty(2), untracked: 2 })))
   fireEvent.click(await screen.findByText("查看 diff"))
   expect(await screen.findByText("+const after = 2")).toBeTruthy()
   fireEvent.click(screen.getByText("并排"))
   expect(document.querySelector(".rr-code-pair")?.textContent).toContain("const before")
   fireEvent.click(screen.getByRole("button", { name: /^(?!暂存).*docs.txt/ }))
   expect(screen.getByText("+after docs")).toBeTruthy()
+  fireEvent.click(screen.getByRole("button", { name: /^(?!暂存).*new.txt/ }))
+  expect(screen.getByText("+fresh content")).toBeTruthy()
   fireEvent.click(screen.getByRole("button", { name: /^(?!暂存).*notes.md/ }))
-  expect(screen.queryByText("+after docs")).toBeNull()
+  expect(screen.queryByText("+fresh content")).toBeNull()
   expect(screen.getByText(/这里只显示文件名/)).toBeTruthy()
+  fireEvent.click(screen.getByText("收起 diff"))
+  fireEvent.click(screen.getByText(/刷新文件/))
+  await screen.findByRole("button", { name: "暂存 · notes.md" })
   const input = screen.getByLabelText(/提交信息/)
   fireEvent.change(input, { target: { value: "Update docs\n\nDetails" } })
   fireEvent.keyDown(input, { key: "Enter" })
   fireEvent.keyDown(input, { key: "Enter", ctrlKey: true, isComposing: true })
   expect(posts).toEqual([])
   fireEvent.keyDown(input, { key: "Enter", ctrlKey: true })
-  await waitFor(() => expect(posts).toEqual([{ message: "Update docs\n\nDetails", push: false, scope: "all", branch: "main", head: "aaa", revision: "v1" }]))
+  await waitFor(() => expect(posts).toEqual([{ message: "Update docs\n\nDetails", push: false, scope: "all", branch: "main", head: "aaa", revision: "reviewed" }]))
 })
 
 it("只提交暂存内容，取消最后一项后不会自动扩大提交范围", async () => {

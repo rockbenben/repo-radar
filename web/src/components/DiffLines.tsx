@@ -36,9 +36,11 @@ function Patch({ lines, split }: { lines: DiffLine[]; split: boolean }) {
   )
 }
 
-export function DiffLines({ text, untracked = [] }: { text: string; untracked?: string[] }) {
+export function DiffLines({ text, untracked: loose = [] }: { text: string; untracked?: string[] }) {
   const t = useT()
   const files = useMemo(() => parseDiff(text), [text])
+  const shown = new Set(files.map(file => file.path))
+  const untracked = loose.filter(name => !shown.has(name))
   const [index, setIndex] = useState(0)
   const [split, setSplit] = useState(false)
   const [wrap, setWrap] = useState(true)

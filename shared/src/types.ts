@@ -234,6 +234,7 @@ export interface DiffPreview {
 }
 
 export interface RepoDiff extends DiffPreview {
+  revision?: string
   untracked: string[]
 }
 

@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, expect, it } from "vitest"
-import { commitRepo } from "../src/git"
+import { commitRepo, getRepoDiff } from "../src/git"
 import { changeIndex, readIndex } from "../src/index-actions"
 import { cleanupFixtures, git, makeRepo } from "./fixtures"
 
@@ -85,4 +85,69 @@ it.each(["ours", "delete"])("requires explicit conflict resolution before comple
   expect((await commitRepo(path, "merge", false, { ...target, scope: "staged" })).ok).toBe(true)
   expect(git(path, "show", "-s", "--format=%P", "HEAD").trim().split(" ")).toHaveLength(2)
   expect((await readIndex(path)).merging).toBe(false)
+})
+
+it.each(["f0.txt", "new.txt"])("rejects equal-length edits to %s after a full preview", async file => {
+  const path = makeRepo({ dirty: true })
+  const target = join(path, file)
+  const original = Buffer.alloc(40000, 65)
+  if (file === "new.txt") original[0] = 0
+  writeFileSync(target, original)
+  const before = await readIndex(path)
+  const preview = await getRepoDiff(path)
+  original[39999] = 66
+  writeFileSync(target, original)
+  const commit = (revision: string) => commitRepo(path, "reviewed", false, { ...before, scope: "all", revision })
+  expect(await commit(before.revision)).toMatchObject({ ok: false, message: "index.stale" })
+  expect(await commit(preview.revision!)).toMatchObject({ ok: false, message: "index.stale" })
+  expect((await readIndex(path)).head).toBe(before.head)
+  expect(git(path, "diff", "--cached", "--name-only")).toBe("")
+  const updated = await getRepoDiff(path)
+  expect(updated.revision).not.toBe(preview.revision)
+  expect((await commit(updated.revision!)).ok).toBe(true)
+  expect(git(path, "rev-parse", `HEAD:${file}`)).toBe(git(path, "hash-object", file))
+  expect(git(path, "status", "--porcelain")).toBe("")
+})
+
+it("commits the reviewed tree and leaves edits made during commit in the worktree", async () => {
+  const path = makeRepo()
+  const file = join(path, "f0.txt")
+  writeFileSync(file, "staged")
+  git(path, "add", "f0.txt")
+  writeFileSync(file, "reviewed")
+  const state = await readIndex(path)
+  const { revision } = await getRepoDiff(path)
+  expect(git(path, "show", ":f0.txt")).toBe("staged")
+  git(path, "config", "core.hooksPath", ".git/hooks")
+  writeFileSync(join(path, ".git/hooks/pre-commit"), "#!/bin/sh\nprintf newer > f0.txt\n", { mode: 0o755 })
+  const result = await commitRepo(path, "review", false, { ...state, scope: "all", revision })
+  expect(result.ok).toBe(true)
+  expect(git(path, "show", "HEAD:f0.txt")).toBe("reviewed")
+  expect(git(path, "show", ":f0.txt")).toBe("reviewed")
+  expect(readFileSync(file, "utf8")).toBe("newer")
+})
+
+it("rejects hook-restaged content before moving HEAD and preserves the original index", async () => {
+  const path = makeRepo()
+  const file = join(path, "f0.txt")
+  writeFileSync(file, "staged")
+  git(path, "add", "f0.txt")
+  writeFileSync(file, "reviewed")
+  const state = await readIndex(path)
+  const hooks = join(path, ".git", "custom hooks")
+  mkdirSync(hooks)
+  git(path, "config", "core.hooksPath", ".git/custom hooks")
+  writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\nprintf formatted > f0.txt\ngit add f0.txt\n", { mode: 0o755 })
+  writeFileSync(join(hooks, "reference-transaction"), '#!/bin/sh\ncat >> .git/transactions\n', { mode: 0o755 })
+  writeFileSync(join(hooks, "post-index-change"), '#!/bin/sh\necho changed >> .git/index-events\n', { mode: 0o755 })
+  const preview = await getRepoDiff(path)
+  expect(() => readFileSync(join(path, ".git/index-events"))).toThrow(/ENOENT/)
+  const commit = async (revision = preview.revision) => commitRepo(path, "review", false, { ...state, revision, scope: "all" })
+  expect(await commit()).toMatchObject({ ok: false, message: "index.stale" })
+  expect(git(path, "rev-parse", "HEAD").trim()).toBe(state.head)
+  expect(git(path, "show", ":f0.txt")).toBe("staged")
+  expect(readFileSync(file, "utf8")).toBe("formatted")
+  expect(await commit((await readIndex(path)).revision)).toMatchObject({ ok: true })
+  expect(git(path, "show", "HEAD:f0.txt")).toBe("formatted")
+  expect(readFileSync(join(path, ".git/transactions"), "utf8")).toContain("refs/heads/main")
 })

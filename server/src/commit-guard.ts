@@ -1,0 +1,59 @@
+import { constants } from "node:fs"
+import { access, mkdir, writeFile } from "node:fs/promises"
+import { dirname, join, resolve } from "node:path"
+import { GitError, runGit } from "./git"
+
+const hooks = ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "post-index-change", "reference-transaction"]
+const header = `#!/bin/sh
+unset GIT_CONFIG_PARAMETERS
+`
+
+// Git runs this after hooks can rewrite the index, before updating HEAD.
+// Replay the original input for repositories with their own transaction hook.
+const guard = `if test "$1" = prepared; then
+  cat > "$RR_REFS" || exit 1
+  while read -r old new ref; do
+    case "$ref" in
+      HEAD|refs/heads/*)
+        tree=$(git rev-parse --verify "$new^{tree}") || exit 1
+        if test "$tree" != "$RR_TREE"; then
+          echo "repo-radar: index.stale" >&2
+          exit 1
+        fi ;;
+    esac
+  done < "$RR_REFS"
+  exec < "$RR_REFS"
+fi
+`
+
+export async function commitSnapshot(path: string, message: string, tree: string, env: Record<string, string>, timeout: number) {
+  const { stdout } = await runGit(path, ["rev-parse", "--git-path", "hooks"])
+  const original = resolve(path, stdout.replace(/\r?\n$/, ""))
+  const active = await Promise.all(hooks.map(async name => {
+    try {
+      await access(join(original, name), constants.X_OK)
+      return name
+    } catch (err) {
+      if (["ENOENT", "EACCES", "ENOTDIR"].includes((err as NodeJS.ErrnoException).code ?? "")) return null
+      throw err
+    }
+  }))
+  const args = ["commit", "-m", message]
+  if (!active.some(Boolean)) return runGit(path, args, timeout, env)
+  const dir = dirname(env.GIT_INDEX_FILE)
+  const proxy = join(dir, "hooks")
+  await mkdir(proxy)
+  for (const name of hooks) {
+    const check = name === "reference-transaction" ? guard : ""
+    const forward = active.includes(name) ? `exec "$RR_HOOKS/${name}" "$@"\n` : "exit 0\n"
+    if (check || active.includes(name)) await writeFile(join(proxy, name), header + check + forward, { mode: 0o755 })
+  }
+  try {
+    return await runGit(path, ["-c", `core.hooksPath=${proxy}`, ...args], timeout, {
+      ...env, RR_HOOKS: original, RR_TREE: tree, RR_REFS: join(dir, "refs"),
+    })
+  } catch (err) {
+    if (err instanceof GitError && err.stderr.includes("repo-radar: index.stale")) throw new Error("index.stale")
+    throw err
+  }
+}

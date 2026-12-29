@@ -6,7 +6,7 @@ import { gitEnvironment } from "./git-env"
 import { detectLanguage } from "./lang"
 import { mapLimit } from "./map-limit"
 import { readRepoMeta } from "./meta"
-import type { CommitInfo, CommitResult, DirtyCounts, DiscardResult, RemoteInfo, RepoDetail, RepoDiff, RepoStatus, StashActionResult, StashEntry } from "./types"
+import type { CommitInfo, CommitResult, DirtyCounts, DiscardResult, IndexState, RemoteInfo, RepoDetail, RepoDiff, RepoStatus, StashActionResult, StashEntry } from "./types"
 import { shouldIgnorePath } from "./watch-filter"
 import { readWorktreeMarker, worktreeMarkers } from "./worktree-marker"
 
@@ -950,21 +950,15 @@ export async function getRepoDiff(path: string, staged = false): Promise<RepoDif
     ], { maxOutputChars: DIFF_MAX_CHARS })
     return { diff: formatDiffPreview(result), untracked: [] }
   }
-  const diffAgainst = (base: string) =>
-    runGitWithOptions(path, [...QUOTE_PATH_OFF, "--no-optional-locks", "diff", ...NO_COLOR, base, "--"], { maxOutputChars: DIFF_MAX_CHARS })
-  const result = await diffAgainst("HEAD").catch(async (err: unknown) => {
-    const status = await runGit(path, ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--untracked-files=no"])
-      .catch(() => null)
-    if (!status || !splitLines(status).includes("# branch.oid (initial)")) throw err
-    const { stdout } = await runGit(path, ["rev-parse", "--show-object-format"])
-    // Git before --show-object-format echoes the option and supports only SHA-1.
-    const format = stdout.trim()
-    const emptyTree = createHash(format === "--show-object-format" ? "sha1" : format).update("tree 0\0").digest("hex")
-    return diffAgainst(emptyTree)
+  const { withSnapshot } = await import("./index-actions")
+  return withSnapshot(path, "preview", async (state, env) => {
+    const base = state.head ? [state.head] : []
+    const result = await runGitWithOptions(path, [
+      ...QUOTE_PATH_OFF, "--no-optional-locks", "diff", ...NO_COLOR, "--no-ext-diff", "--no-textconv",
+      ...(env.GIT_INDEX_FILE ? ["--cached"] : []), ...base, "--",
+    ], { maxOutputChars: DIFF_MAX_CHARS, extraEnv: env })
+    return { diff: formatDiffPreview(result), untracked: state.untracked, revision: state.revision }
   })
-  const untracked = await runGit(path, [...QUOTE_PATH_OFF, "--no-optional-locks", "ls-files", "--others", "--exclude-standard"])
-    .then((r) => r.stdout.split(/\r?\n/).filter((line) => line !== ""))
-  return { diff: formatDiffPreview(result), untracked }
 }
 
 const COMMIT_TIMEOUT_MS = 120_000
@@ -974,15 +968,22 @@ export async function commitRepo(
   options?: { scope: "staged" | "all"; branch: string | null; head: string | null; revision?: string },
 ): Promise<CommitResult> {
   try {
-    const { readIndex, matchesRevision } = await import("./index-actions")
-    const state = await readIndex(path)
-    if (state.conflicted.length || (state.merging && options?.scope !== "staged") ||
-        (options && (state.branch !== options.branch || state.head !== options.head)) ||
-        (options?.revision !== undefined && !matchesRevision(state, options.revision, options.scope))) {
-      return { ok: false, code: "commitError", message: "index.stale", detail: "index.stale" }
+    const { readStatus, matchesRevision, withSnapshot } = await import("./index-actions")
+    const commit = async (state: IndexState, env: Record<string, string>, tree?: string) => {
+      if (state.conflicted.length || (state.merging && options?.scope !== "staged") ||
+          (options && (state.branch !== options.branch || state.head !== options.head)) ||
+          (options?.revision !== undefined && !matchesRevision(state, options.revision, options.scope))) {
+        throw new Error("index.stale")
+      }
+      if (tree) {
+        const { commitSnapshot } = await import("./commit-guard")
+        await commitSnapshot(path, message, tree, env, COMMIT_TIMEOUT_MS)
+      } else {
+        await runGit(path, ["commit", "-m", message], COMMIT_TIMEOUT_MS)
+      }
     }
-    if (!options || options.scope === "all") await runGit(path, ["add", "-A"], COMMIT_TIMEOUT_MS)
-    await runGit(path, ["commit", "-m", message], COMMIT_TIMEOUT_MS)
+    if (options?.scope === "staged") await commit(await readStatus(path), {})
+    else await withSnapshot(path, "commit", commit)
   } catch (err) {
     const detail = gitErrMessage(err)
     return { ok: false, code: "commitError", message: detail, detail }

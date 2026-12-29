@@ -74,6 +74,7 @@ export function DetailPanel({
   const [noteInput, setNoteInput] = useState(repo.note ?? "")
   const [diff, setDiff] = useState<RepoDiff | { error: string } | null>(null)
   const [diffOpen, setDiffOpen] = useState(false)
+  const [previewRevision, setPreviewRevision] = useState<string>()
   const { result: indexResult, retry: refreshIndex } = usePanelData<IndexState>(`/api/repos/${repo.id}/index`)
   const index = indexResult.status === "ready" && indexResult.data?.conflicted ? indexResult.data : null
   const [conflictFile, setConflictFile] = useState<{ file: string; files: string[]; selectAll?: boolean } | null>(null)
@@ -129,7 +130,10 @@ export function DetailPanel({
       const r = await fetch(`/api/repos/${repo.id}/diff${diffStaged ? "?scope=staged" : ""}`)
       if (!r.ok) throw new Error(`HTTP ${r.status}`)
       const d = (await r.json()) as RepoDiff
-      if (seq === diffReq.current) setDiff(d)
+      if (seq !== diffReq.current) return
+      if (!diffStaged && !conflicts && !d.revision) throw new Error(t("index.stale"))
+      setDiff(d)
+      setPreviewRevision(d.revision)
     } catch (err) {
       if (seq === diffReq.current) setDiff({ error: err instanceof Error ? err.message : String(err) })
     }
@@ -139,7 +143,7 @@ export function DetailPanel({
   // 那两个文件写提交信息，实际提交的却是当前工作区的另一批内容
   const loadDiff = async () => {
     if (diffOpen) {
-      closeDiff()
+      closeDiff(true)
       return
     }
     setDiffOpen(true)
@@ -148,18 +152,20 @@ export function DetailPanel({
   /** 作废已展开的 diff。**两个 state 都要收**：只清 diff 而留着 diffOpen 的话，改动清零时
    *  整块 section 卸载、state 却留在 hook 里，之后随便改一个文件让 section 回来，那份
    *  已经被丢弃/入栈的旧 diff 会自动展开，用户一次都没点过 */
-  const closeDiff = () => {
+  const closeDiff = (keepRevision = false) => {
     diffReq.current++ // 在途请求一并作废，别让它把刚清掉的内容再写回来
     setDiff(null)
     setDiffOpen(false)
+    if (!keepRevision) setPreviewRevision(undefined)
   }
   useEffect(() => {
-    if (index && diffOpen && requestedStaged.current !== diffStaged) {
+    if (index && (diffOpen || previewRevision) && requestedStaged.current !== diffStaged) {
       diffReq.current++
       setDiffOpen(false)
       setDiff(null)
+      setPreviewRevision(undefined)
     }
-  }, [diffOpen, diffStaged, index])
+  }, [diffOpen, diffStaged, index, previewRevision])
   const doCommit = async () => {
     const msg = commitMsg.trim()
     if (!index || !canCommit) return
@@ -168,7 +174,7 @@ export function DetailPanel({
       const r = await fetch(`/api/repos/${repo.id}/commit`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ message: msg, push: pushToo, scope: stagedOnly ? "staged" : "all", branch: index.branch, head: index.head, revision: index.revision }),
+        body: JSON.stringify({ message: msg, push: pushToo, scope: stagedOnly ? "staged" : "all", branch: index.branch, head: index.head, revision: previewRevision ?? index.revision }),
       })
       const data = (await r.json()) as CommitResult
       if (data.ok) {
@@ -537,7 +543,7 @@ export function DetailPanel({
     // 正展开着就直接重取，不能只清空：clean 之后 diff===null 渲染的是「加载中」，
     // 而没有任何东西会再去取它，那块正文就永远停在加载中了
     if (diffOpen && changes > 0) void fetchDiff()
-    else closeDiff()
+    else if (!changes) closeDiff()
   }, [stamp])
   // biome-ignore-end lint/correctness/useExhaustiveDependencies: stamp 触发集豁免块结束
 
@@ -552,6 +558,7 @@ export function DetailPanel({
   const stashSection = useRef<HTMLElement>(null)
   const writing = !!conflictFile || mergeBusy || !!indexWrite || committing || stashing || discarding || switching || creatingBranch || pruning || !!syncing || !!stashBusy
   const canCommit = !!index && !writing && !conflicts && !!commitMsg.trim() && index.branch === repo.branch &&
+    (!diffOpen || (diff !== null && !("error" in diff))) &&
     (merging || index.staged.length > 0 || (!stagedOnly && (index.unstaged.length > 0 || index.untracked.length > 0)))
   const indexCount = index ? index.staged.length + index.unstaged.length + index.untracked.length + index.conflicted.length : changes
 

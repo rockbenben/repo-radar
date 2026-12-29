@@ -293,7 +293,8 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
   app.get("/api/repos/:id/diff", async (c) => {
     const repo = store.get(c.req.param("id"))
     if (!repo) return c.json({ error: "repo not found" }, 404)
-    return c.json(await getRepoDiff(repo.path, c.req.query("scope") === "staged"))
+    c.header("Cache-Control", "no-store")
+    return c.json(await withRepoTarget(repo, path => getRepoDiff(path, c.req.query("scope") === "staged")))
   })
 
   app.get("/api/repos/:id/conflict", async (c) => {
@@ -315,6 +316,7 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
   app.get("/api/repos/:id/index", async (c) => {
     const repo = store.get(c.req.param("id"))
     if (!repo) return c.json({ error: "repo not found" }, 404)
+    c.header("Cache-Control", "no-store")
     return c.json(await withRepoTarget(repo, readIndex))
   })
 
@@ -352,7 +354,7 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
     let options: Parameters<typeof commitRepo>[3]
     if (scope !== undefined || revision !== undefined) {
       if ((scope !== "all" && scope !== "staged") || (branch !== null && typeof branch !== "string") ||
-          (revision !== undefined && typeof revision !== "string") ||
+          ((scope === "all" || revision !== undefined) && typeof revision !== "string") ||
           (head !== null && typeof head !== "string")) return c.json({ error: "invalid commit scope" }, 400)
       options = { scope, branch, head, revision }
     }
