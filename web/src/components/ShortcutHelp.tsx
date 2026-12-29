@@ -32,6 +32,7 @@ export function ShortcutHelp({ onClose }: { onClose: () => void }) {
       [t("menu.detail"), "Enter"],
       [t("palette.more"), "Shift", "F10"],
     ] },
+    { title: t("menu.detail"), rows: [[t("detail.commit"), modifier, "Enter"]] },
   ]
   return (
     <Modal open centered rootClassName="rr-dialog" width={520} title={t("keys.title")} footer={null} onCancel={onClose}

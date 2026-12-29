@@ -22,7 +22,7 @@ export function StashView({ repoId, onLog }: { repoId?: string; onLog: (ok: bool
   const [error, setError] = useState<string | null>(null)
   const [sel, setSel] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
-  const { view: viewStashDiff, node: diffNode } = useStashDiff(t, 820)
+  const { view: viewStashDiff, node: diffNode } = useStashDiff(t)
 
   const load = async () => {
     try {

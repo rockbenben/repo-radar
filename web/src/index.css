@@ -678,7 +678,9 @@ button.rr-c-lang:hover{border-color:var(--edge-h);color:var(--text)}
 }
 
 .rr-d-branchwrap{display:flex;align-items:center;gap:6px;max-width:100%;flex-wrap:wrap}
-.rr-d-branchsel{min-width:140px;max-width:min(100%,350px)}
+.rr-d-branchsel.ant-btn{max-width:100%;min-height:34px;height:auto;white-space:normal}
+.rr-d-branchsel bdi{color:var(--sig);font:600 13px/1.5 var(--mono);overflow-wrap:anywhere}
+.rr-d-branchsel[aria-expanded=true]{border-color:var(--sig);background:var(--accent-soft)}
 .rr-d-readout .lang{display:inline-flex;align-items:center;gap:6px;color:var(--dim);font:12px var(--sans)}
 .rr-d-readout .lang .ld{width:8px;height:8px;border-radius:50%}
 .rr-d .desc{font-size:13px;line-height:1.5;color:var(--text);margin-top:8px;max-height:4.6em;overflow:auto;overflow-wrap:anywhere}
@@ -691,19 +693,72 @@ button.rr-c-lang:hover{border-color:var(--edge-h);color:var(--text)}
 .rr-d-section-head h3{margin:0}
 .rr-d .issue{font-size:13px;overflow-wrap:anywhere}
 .rr-d .issue.error{color:var(--crit)} .rr-d .issue.warn{color:var(--warn)} .rr-d .issue.info{color:var(--dim)}
-.rr-d .commit{display:flex;gap:12px;align-items:baseline;font-size:13px;color:var(--text);padding:7px 0;overflow-wrap:anywhere}
-.rr-d .commit + .commit{border-top:1px solid var(--line2)}
-.rr-d .commit .t{color:var(--dim);font-size:12px;flex:none;min-width:54px}
 .rr-d .kv{font:12px/1.65 var(--mono);color:var(--dim);overflow-wrap:anywhere}
-.rr-diff{font:12px/1.65 var(--mono);background:var(--panel2);border:1px solid var(--line);border-radius:8px;
-  max-height:min(40dvh,360px);overflow:auto;margin-top:10px;color:var(--text)}
-.rr-stash-diff{max-height:65dvh}
-.rr-diff .ln{padding:10px;white-space:normal;overflow-wrap:anywhere}
+.rr-working-tree{margin-bottom:14px}
+.rr-working-tree .rr-d-section-head{margin-bottom:12px}
+.rr-change-counts{display:flex;gap:6px 12px;flex-wrap:wrap;margin-inline-end:auto;font-size:12px;color:var(--dim)}
+.rr-change-counts span{background:var(--panel2);padding:3px 8px;border-radius:6px}
+.rr-change-counts b{color:var(--hi);font-variant-numeric:tabular-nums}
+.rr-change-counts strong{color:var(--crit)}
+.rr-d-actrow kbd{font:12px var(--mono);padding:1px 4px;border-radius:4px;border:1px solid currentColor}
+.rr-history input::placeholder{color:var(--dim)}
+.rr-history-list{margin-top:8px;max-height:clamp(230px,38dvh,390px);overflow:auto;overscroll-behavior:contain}
+.rr-revision,.rr-commit-meta,.rr-hash{display:flex;align-items:center;gap:8px}
+.rr-revision{padding:0 6px;border-radius:8px;position:relative}
+.rr-revision+.rr-revision{border-top:1px solid var(--line2)}
+.rr-revision:is(:hover,:focus-within){background:var(--panel2)}
+.rr-revision button{background:none;border:0;cursor:pointer;text-align:start}
+.rr-revision-open{min-width:0;flex:1;padding:10px 0;padding-inline-start:16px;position:relative;overflow-wrap:anywhere;color:var(--hi);font:550 13px/1.45 var(--sans)}
+.rr-revision-open::before{content:"";position:absolute;inset-inline-start:0;top:15px;width:6px;height:6px;border:2px solid var(--edge-h);border-radius:50%}
+.rr-revision:first-child .rr-revision-open::before{border-color:var(--sig);background:var(--sig)}
+.rr-revision-open:hover{color:var(--sig)}
+.rr-commit-meta{flex-wrap:wrap;font:400 12px/1.5 var(--sans);color:var(--dim);margin-top:4px;overflow-wrap:anywhere}
+.rr-commit-meta time{font-variant-numeric:tabular-nums}
+.rr-review .rr-commit-meta{margin:0 0 14px}
+.rr-revision .rr-hash,.rr-commit-meta code{color:var(--sig);font:12px var(--mono);border-radius:6px;padding:6px;background:var(--accent-soft)}
+.rr-revision .rr-hash:hover{background:var(--accent-soft2);box-shadow:inset 0 0 0 1px var(--edge-h)}
+.rr-changes{border:1px solid var(--line);border-radius:10px;overflow:hidden;container-type:inline-size;--patch-height:clamp(240px,39dvh,480px)}
+.rr-review .rr-changes{--patch-height:clamp(220px,57dvh,720px)}
+.rr-diff-bar,.rr-delta,.rr-file-list button{display:flex;align-items:center;gap:8px}
+.rr-diff-bar{padding:9px 12px;background:var(--panel2);flex-wrap:wrap;border-bottom:1px solid var(--line);font-size:13px}
+.rr-diff-bar>.rr-delta{margin-inline-end:auto}
+.rr-diff-bar .ant-checkbox-wrapper,.rr-diff-bar .ant-segmented{font-size:12px}
+.rr-delta{font:600 12px var(--mono);gap:6px}
+.rr-delta span:first-child,.rr-file-list .added{color:var(--ok)}
+.rr-delta span:last-child,.rr-file-list .deleted{color:var(--crit)}
+.rr-truncated{padding:6px 12px;background:rgba(var(--warn-rgb),.09);color:var(--chip-w-fg);font-size:13px}
+.rr-file-layout{display:grid;grid-template-columns:clamp(210px,26%,305px) minmax(0,1fr);background:var(--panel)}
+.rr-file-list{max-height:calc(var(--patch-height) + 37px);overflow:auto;overscroll-behavior:contain;border-inline-end:1px solid var(--line);padding:6px}
+.rr-file-list strong{display:block;color:var(--dim);padding:8px;font-size:12px}
+.rr-file-list button{width:100%;padding:9px 7px;border:1px solid transparent;background:none;font:12px/1.5 var(--mono);
+  color:var(--text);cursor:pointer;border-radius:6px;text-align:start}
+.rr-file-list button:hover{background:var(--panel2)}
+.rr-file-list button[aria-pressed=true]{border-color:var(--edge-h);background:var(--accent-soft);color:var(--hi)}
+.rr-file-list button>span:first-child{font-weight:650}
+.rr-file-list bdi{flex:1;min-width:0;overflow-wrap:anywhere;text-align:left}
+.rr-file-path{color:var(--hi);font:600 12px/1.5 var(--mono);padding:9px 12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.rr-diff{font:12.5px/1.7 var(--mono);max-height:var(--patch-height,50dvh);overflow:auto;color:var(--text);overscroll-behavior:contain}
 .rr-diff-lines{width:max-content;min-width:100%;white-space:pre;tab-size:4}
-.rr-diff-lines > div{padding-inline:10px}
-.rr-diff-lines .header{color:var(--sig);background:var(--accent-soft)}
-.rr-diff-lines .added{color:var(--ok);background:rgba(var(--ok-rgb),.09)}
-.rr-diff-lines .removed{color:var(--crit);background:rgba(var(--crit-rgb),.09)}
+.rr-diff.wrap .rr-diff-lines{width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
+.rr-code-pair{display:grid;grid-template-columns:1fr 1fr}
+.rr-code-pair>.rr-code+ .rr-code{border-inline-start:1px solid var(--line)}
+.rr-code{display:flex;min-width:0}
+.rr-code code{font:inherit;padding-inline:9px;min-width:0}
+.rr-code span{min-width:4.5ch;border-inline-end:1px solid var(--line);padding-inline:5px;color:var(--dim);text-align:right;user-select:none;background:var(--tag-bg)}
+.rr-code span:before{content:attr(data-n)}
+.rr-code.header{display:block;color:var(--sig);background:var(--accent-soft);padding:4px 10px}
+.rr-code.added{background:rgba(var(--ok-rgb),.12)}
+.rr-code.removed{background:rgba(var(--crit-rgb),.11)}
+.rr-code.blank{background:var(--panel2)}
+.rr-file-body .rr-state{margin:12px}
+.rr-file-list button:focus-visible,.rr-revision button:focus-visible{outline:2px solid var(--sig);outline-offset:-2px}
+@container (max-width:760px){
+  .rr-file-layout{grid-template-columns:minmax(0,1fr)}
+  .rr-file-list{max-height:150px;border-inline-end:0;border-bottom:1px solid var(--line)}
+  .rr-code span{min-width:3ch;padding-inline:3px}
+  .rr-code code{padding-inline:5px}
+  .rr-diff{font-size:12px}
+}
 .rr-exec-out{font-family:var(--mono);font-size:11.5px;color:var(--text);background:var(--panel2);border:1px solid var(--line);
   border-radius:6px;padding:8px 10px;margin:6px 0 0;max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-all;line-height:1.5}
 
@@ -716,7 +771,7 @@ button.rr-c-lang:hover{border-color:var(--edge-h);color:var(--text)}
 .rr-d-fav{background:none;border:0;padding:3px;color:var(--dim);font-size:20px;line-height:1;cursor:pointer;flex:none;transition:color .15s}
 .rr-d-fav:hover,.rr-d-fav.on{color:var(--warn)}
 .rr-d-arch{font-family:var(--mono);font-size:10px;letter-spacing:.06em;color:var(--dim);border:1px solid var(--line);border-radius:4px;padding:1px 6px;flex:none}
-.rr-d-console,.rr-d-syncrow,.rr-d-metarow,.rr-d-actrow,.rr-d-commitrow{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.rr-d-console,.rr-d-syncrow,.rr-d-metarow,.rr-d-actrow{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .rr-d-console{margin:15px 0}
 .rr-d-remote{margin-inline-start:auto;font-size:13px;color:var(--sig);text-decoration:none;overflow-wrap:anywhere}
 .rr-d-remote:hover{text-decoration:underline}
@@ -736,18 +791,16 @@ button.rr-c-lang:hover{border-color:var(--edge-h);color:var(--text)}
 /* 元信息行：标签 / 分组·排除 / 提交行 / 动作行 —— 统一间距，取代零散内联样式 */
 .rr-d-tags{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .rr-d-metarow,.rr-d-commitrow,.rr-d-actrow{margin-top:12px}
-.rr-d-commitrow .ant-input{flex:1 1 210px;min-width:0}
+.rr-d-commitrow .rr-hint{margin-top:6px}
 .rr-d-commitrow .ant-input::placeholder{color:var(--dim)}
 .rr-d-pushend{margin-inline-start:auto}
-.rr-d-pushlbl{font-size:13px}
 @media(max-width:840px){
   .rr-d-cols{grid-template-columns:minmax(0,1fr)}
   .rr-d{padding:14px}
   .rr-d section{padding:12px}
 }
 @media(max-width:540px){
-  .rr-d-commitrow .ant-input{flex-basis:100%}
-  .rr-d-commitrow .ant-btn{margin-inline-start:auto}
+  .rr-d-actrow .rr-d-pushend{margin-inline-start:0}
   .rr-d-console .ant-btn{flex:1;padding-inline:8px}
   .rr-d-remote{margin-inline-start:0}
 }

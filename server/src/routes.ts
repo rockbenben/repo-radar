@@ -1,7 +1,7 @@
 import { type Context, Hono } from "hono"
 import { type Config, checkMinutes, INVALID_WORKLOG_EXPORT_PATH, loadConfig, mergeConfig, saveConfig, validateConfigPatch } from "./config"
 import { WsHub } from "./events"
-import { ACTION_ARGS, commitRepo, createBranch, createStash, deleteBranches, discardChanges, dropStashes, getMergedMainBranches, getRepoDetail, getRepoDiff, listStashes, type RepoAction, repoId, stashAction, stashDiff, switchBranch } from "./git"
+import { ACTION_ARGS, commitRepo, createBranch, createStash, deleteBranches, discardChanges, dropStashes, getMergedMainBranches, getRepoDetail, getRepoDiff, listStashes, type RepoAction, recentCommitDiff, repoId, stashAction, stashDiff, switchBranch } from "./git"
 import { getGithubStatus, githubRemoteUrl, githubSlug } from "./github"
 import { isCalendarDay } from "./local-date"
 import { buildManifest, importManifest, isManifest } from "./manifest"
@@ -372,6 +372,16 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
   // 要求完整 sha（sha-1 40 位 / sha-256 64 位）：stash 操作全部按完整 %H 定位（前端始终传完整 sha）。
   // 放宽到短 sha 会因 `%H === sha` 不成立而误报 404；写死 40 位又会让 sha-256 仓库彻底不可用，故两者都收。
   const isSha = (s: string) => /^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(s)
+
+  app.get("/api/repos/:id/commits/:hash/diff", async (c) => {
+    const repo = store.get(c.req.param("id"))
+    if (!repo) return c.json({ error: "repo not found" }, 404)
+    const hash = c.req.param("hash").toLowerCase()
+    if (!isSha(hash)) return c.json({ error: "bad sha" }, 400)
+    const diff = await withRepoTarget(repo, path => recentCommitDiff(path, hash))
+    if (diff === null) return c.json({ error: "commit not found" }, 404)
+    return c.json<DiffPreview>({ diff })
+  })
 
   // 只读：单条 stash 的完整 diff
   app.get("/api/repos/:id/stash/:sha/diff", async (c) => {

@@ -717,6 +717,58 @@ describe("api", () => {
     t.cleanup()
   })
 
+  it("previews root and merge commits against their first parent without reading local changes", async () => {
+    const t = setup()
+    try {
+      const root = git(t.repo, "rev-parse", "HEAD").trim()
+      git(t.repo, "switch", "-q", "-c", "feature")
+      writeFileSync(join(t.repo, "中文 name.txt"), "feature\n")
+      git(t.repo, "add", "-A")
+      git(t.repo, "commit", "-m", "feature")
+      git(t.repo, "switch", "-q", "main")
+      writeFileSync(join(t.repo, "f0.txt"), "main\n")
+      git(t.repo, "commit", "-am", "main")
+      git(t.repo, "merge", "--no-ff", "feature", "-m", "merge")
+      writeFileSync(join(t.repo, "中文 name.txt"), "local only\n")
+      await t.store.refreshAll()
+      const id = t.store.list()[0].id
+      const preview = async (sha: string) => {
+        const response = await t.app.request(`/api/repos/${id}/commits/${sha}/diff`)
+        expect(response.status).toBe(200)
+        return ((await response.json()) as { diff: string }).diff
+      }
+      git(t.repo, "config", "color.diff", "always")
+      git(t.repo, "config", "diff.external", "missing-diff-helper")
+      expect(await preview(root.toUpperCase())).toContain("+v0")
+      const merge = await preview(git(t.repo, "rev-parse", "HEAD").trim())
+      expect(merge).toContain("中文 name.txt")
+      expect(merge).toContain("+feature")
+      expect(merge).not.toMatch(/local only|f0\.txt|\x1b/)
+    } finally {
+      t.cleanup()
+    }
+  })
+
+  it("accepts only full object IDs shown in the registered repository's last ten commits", async () => {
+    const t = setup()
+    try {
+      const root = git(t.repo, "rev-parse", "HEAD").trim()
+      for (let i = 0; i < 10; i++) git(t.repo, "commit", "--allow-empty", "-m", String(i))
+      await t.store.refreshAll()
+      const id = t.store.list()[0].id
+      const get = (hash: string) => t.app.request(`/api/repos/${id}/commits/${hash}/diff`)
+      expect((await t.app.request(`/api/repos/nope/commits/${root}/diff`)).status).toBe(404)
+      for (const invalid of ["HEAD", "--all", root.slice(0, 12), root + "~1"]) {
+        expect((await get(invalid)).status).toBe(400)
+      }
+      expect((await get("0".repeat(64))).status).toBe(404)
+      expect((await get(root)).status).toBe(404)
+      expect(await (await get(git(t.repo, "rev-parse", "HEAD~9").trim())).json()).toEqual({ diff: "" })
+    } finally {
+      t.cleanup()
+    }
+  })
+
   it("POST /api/repos/:id/commit commits a dirty repo; validates body and id", async () => {
     const t = setup()
     await t.store.refreshAll()

@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterAll, beforeEach, expect, it, vi } from "vitest"
-import { getRepoDiff, GitError, stashDiff } from "../src/git"
+import { getRepoDiff, GitError, recentCommitDiff, stashDiff } from "../src/git"
 import { cleanupFixtures, git, makeRepo } from "./fixtures"
 
 const probe = vi.hoisted(() => ({ failPreview: false, streamedChars: 0 }))
@@ -12,7 +12,7 @@ vi.mock("node:child_process", async (importOriginal) => {
     ...actual,
     spawn: (command: string, args: string[], options: Parameters<typeof actual.spawn>[2]) => {
       const child = actual.spawn(command, args, options)
-      const isPreview = args.includes("diff") || (args.includes("stash") && args.includes("show") && args.includes("-p"))
+      const isPreview = args.includes("diff") || args.includes("diff-tree") || (args.includes("stash") && args.includes("show") && args.includes("-p"))
       if (isPreview) {
         child.stdout?.on("data", (chunk: string | Buffer) => {
           probe.streamedChars += chunk.length
@@ -40,7 +40,7 @@ beforeEach(() => {
 })
 afterAll(cleanupFixtures)
 
-it.each(["worktree", "stash"])("bounds the retained output of a large %s diff without changing its preview", async (kind) => {
+it.each(["worktree", "stash", "commit"])("bounds the retained output of a large %s diff without changing its preview", async (kind) => {
   const repo = makeRepo()
   writeFileSync(join(repo, "f0.txt"), `预览开头\n${"git preview line\n".repeat(32_000)}${TAIL}\n`)
   let read = async () => (await getRepoDiff(repo)).diff
@@ -48,6 +48,10 @@ it.each(["worktree", "stash"])("bounds the retained output of a large %s diff wi
     git(repo, "stash", "push", "-m", "large preview")
     const sha = git(repo, "rev-parse", "refs/stash").trim()
     read = async () => (await stashDiff(repo, sha)) ?? ""
+  } else if (kind === "commit") {
+    git(repo, "commit", "-am", "large preview")
+    const sha = git(repo, "rev-parse", "HEAD").trim()
+    read = async () => (await recentCommitDiff(repo, sha)) ?? ""
   }
 
   const diff = await read()

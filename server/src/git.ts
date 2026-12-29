@@ -473,8 +473,10 @@ function sortBranches(list: string[]): string[] {
   return [...list].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
 }
 
+const RECENT_COMMIT_LIMIT = "-10"
+
 async function recentCommitsOf(path: string): Promise<CommitInfo[]> {
-  return runGit(path, [...NO_SHOW_SIGNATURE, ...LOG_UTF8, "log", "-10", "--format=%H%x1f%s%x1f%an%x1f%aI"])
+  return runGit(path, [...NO_SHOW_SIGNATURE, ...LOG_UTF8, "log", RECENT_COMMIT_LIMIT, "--format=%H%x1f%s%x1f%an%x1f%aI"])
     .then((r) =>
       splitLines(r).map((line) => {
         const [hash, message, author, date] = line.split("\x1f")
@@ -926,6 +928,19 @@ function formatDiffPreview({ stdout, stdoutTruncated }: GitCapture): string {
   if (!stdoutTruncated) return stdout
   // At the character limit, drop a dangling UTF-16 high surrogate before appending the legacy notice.
   return `${stdout.replace(/[\uD800-\uDBFF]$/u, "")}\n… (diff 已截断)`
+}
+
+export async function recentCommitDiff(path: string, hash: string): Promise<string | null> {
+  const history = await runGit(path, ["--no-optional-locks", "rev-list", RECENT_COMMIT_LIMIT, "--ignore-missing", "--parents", "HEAD", "--"])
+  const entry = splitLines(history).map(line => line.split(" ")).find(([id]) => id === hash)
+  if (!entry) return null
+  const [commit, firstParent] = entry
+  const revisions = firstParent ? [firstParent, commit] : [commit]
+  const result = await runGitWithOptions(path, [
+    ...QUOTE_PATH_OFF, "--no-optional-locks", "diff-tree", "--root", "--no-commit-id", "-p",
+    ...NO_COLOR, "--no-ext-diff", "--no-textconv", ...revisions, "--",
+  ], { maxOutputChars: DIFF_MAX_CHARS })
+  return formatDiffPreview(result)
 }
 
 export async function getRepoDiff(path: string): Promise<RepoDiff> {

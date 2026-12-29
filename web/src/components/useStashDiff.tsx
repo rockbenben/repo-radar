@@ -9,7 +9,7 @@ import { DiffLines } from "./DiffLines"
  * 令牌保证先后点两条时慢响应不覆盖新内容，且关闭后迟到的响应不会把弹窗重新打开。
  * 返回 view(打开某条 stash 的 diff) 与 node(挂到组件里的 Modal)。
  */
-export function useStashDiff(t: TFunc, width = 800): { view: (repoId: string, sha: string, title: string) => Promise<void>; node: ReactNode } {
+export function useStashDiff(t: TFunc): { view: (repoId: string, sha: string, title: string) => Promise<void>; node: ReactNode } {
   const [state, setState] = useState<{ title: string; text: string } | null>(null)
   const [open, setOpen] = useState(false)
   const req = useRef(0)
@@ -30,12 +30,13 @@ export function useStashDiff(t: TFunc, width = 800): { view: (repoId: string, sh
         setOpen(false)
       }}
       footer={null}
-      width={width}
+      width={1120}
+      rootClassName="rr-dialog rr-review"
       centered
       closable={{ "aria-label": t("common.close") }}
       title={state?.title}
     >
-      <div className="rr-diff rr-stash-diff" dir="ltr"><DiffLines text={state?.text ?? ""} /></div>
+      {state && <DiffLines key={state.title} text={state.text} />}
     </Modal>
   )
   return { view, node }

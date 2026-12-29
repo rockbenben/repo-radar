@@ -311,3 +311,38 @@ it("does not label a failed detail request as an empty repository", async () => 
   await screen.findByText("空仓库")
   expect(attempts).toBe(2)
 })
+
+it("reviews tracked and untracked files without narrowing the scope of the commit", async () => {
+  const patch = [
+    "diff --git a/index.ts b/index.ts", "--- a/index.ts", "+++ b/index.ts",
+    "@@ -12 +12 @@", "-const before = 1", "+const after = 2",
+    "diff --git a/docs.txt b/docs.txt", "--- a/docs.txt", "+++ b/docs.txt",
+    "@@ -1 +1 @@", "-before docs", "+after docs",
+  ].join("\n")
+  const posts: unknown[] = []
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/diff")) return Response.json({ diff: patch, untracked: ["notes.md"] })
+    if (init?.method === "POST") {
+      posts.push(JSON.parse(String(init.body)))
+      return Response.json({ ok: true })
+    }
+    return Response.json(url.includes("/heatmap") ? { days: [] } : { branches: [], remoteBranches: [], stashes: [], recentCommits: [] })
+  }))
+  render(panel(stub({ ...dirty(2), untracked: 1 })))
+  fireEvent.click(await screen.findByText("查看 diff"))
+  expect(await screen.findByText("+const after = 2")).toBeTruthy()
+  fireEvent.click(screen.getByText("并排"))
+  expect(document.querySelector(".rr-code-pair")?.textContent).toContain("const before")
+  fireEvent.click(screen.getByRole("button", { name: /docs.txt/ }))
+  expect(screen.getByText("+after docs")).toBeTruthy()
+  fireEvent.click(screen.getByRole("button", { name: /notes.md/ }))
+  expect(screen.queryByText("+after docs")).toBeNull()
+  expect(screen.getByText(/这里只显示文件名/)).toBeTruthy()
+  const input = screen.getByLabelText(/提交信息/)
+  fireEvent.change(input, { target: { value: "Update docs\n\nDetails" } })
+  fireEvent.keyDown(input, { key: "Enter" })
+  fireEvent.keyDown(input, { key: "Enter", ctrlKey: true, isComposing: true })
+  expect(posts).toEqual([])
+  fireEvent.keyDown(input, { key: "Enter", ctrlKey: true })
+  await waitFor(() => expect(posts).toEqual([{ message: "Update docs\n\nDetails", push: false }]))
+})
