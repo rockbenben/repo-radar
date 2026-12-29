@@ -1746,7 +1746,7 @@ export default function App({
       ) : showStash ? (
         <main className="rr-main rr-secondary">
           <div className="rr-board-head">
-            <h1>{t("annun.stashView", { n: stashView.repoId ? (active.find((r) => r.id === stashView.repoId)?.stashCount ?? 0) : stashTotal })}</h1>
+            <h1>{t("stash.title")}</h1>
             <div className="rr-board-links">
               {archiveLink}
               {stashLink}

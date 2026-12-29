@@ -2,6 +2,7 @@ import { Modal } from "antd"
 import { type ReactNode, useRef, useState } from "react"
 import type { TFunc } from "../i18n"
 import { fetchStashDiff } from "../lib/stash"
+import { DiffLines } from "./DiffLines"
 
 /**
  * 复用于 StashView 与 DetailPanel 的 stash diff 弹窗：管理加载态、请求令牌与 Modal。
@@ -30,10 +31,11 @@ export function useStashDiff(t: TFunc, width = 800): { view: (repoId: string, sh
       }}
       footer={null}
       width={width}
-      title={<span className="mono" style={{ color: "var(--hi)" }}>{state?.title}</span>}
-      styles={{ body: { maxHeight: "72vh", overflowY: "auto" } }}
+      centered
+      closable={{ "aria-label": t("common.close") }}
+      title={state?.title}
     >
-      <pre className="rr-exec-out">{state?.text}</pre>
+      <div className="rr-diff rr-stash-diff" dir="ltr"><DiffLines text={state?.text ?? ""} /></div>
     </Modal>
   )
   return { view, node }

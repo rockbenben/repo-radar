@@ -24,13 +24,13 @@ export function StashActions({
 }) {
   return (
     <>
-      <Button size="small" type="text" disabled={busy} onClick={onDiff}>
+      <Button size="small" color="primary" variant="filled" disabled={busy} onClick={onDiff}>
         {t("stash.viewDiff")}
       </Button>
-      <Button size="small" type="text" disabled={busy} loading={loading} onClick={onApply}>
+      <Button size="small" disabled={busy} loading={loading} onClick={onApply}>
         {t("stash.apply")}
       </Button>
-      <Button size="small" type="text" disabled={busy} loading={loading} onClick={onPop}>
+      <Button size="small" disabled={busy} loading={loading} onClick={onPop}>
         {t("stash.pop")}
       </Button>
       <Button size="small" type="text" danger disabled={busy} loading={loading} onClick={onDrop}>

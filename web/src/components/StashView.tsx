@@ -12,7 +12,7 @@ const JSON_HEADERS = { "content-type": "application/json" }
 // 选择键：仓库 id + stash sha。sha 在仓库内唯一且不受丢弃/弹出后的重新编号影响（index 会漂移，故不用）
 const skey = (repoId: string, sha: string) => `${repoId}:${sha}`
 
-type DropItem = { repoId: string; sha: string; name: string }
+type DropItem = { repoId: string; sha: string; name: string; ref: string }
 
 export function StashView({ repoId, onLog }: { repoId?: string; onLog: (ok: boolean, text: string) => void }) {
   const { message, modal } = AntdApp.useApp()
@@ -23,7 +23,7 @@ export function StashView({ repoId, onLog }: { repoId?: string; onLog: (ok: bool
   const [busy, setBusy] = useState(false)
   const { view: viewStashDiff, node: diffNode } = useStashDiff(t, 820)
 
-  const load = async (isInitial = false) => {
+  const load = async () => {
     try {
       const r = await fetch(repoId ? `/api/stashes?repoId=${encodeURIComponent(repoId)}` : "/api/stashes")
       if (!r.ok) throw new Error(`HTTP ${r.status}`)
@@ -37,40 +37,46 @@ export function StashView({ repoId, onLog }: { repoId?: string; onLog: (ok: bool
         return next.size === prev.size ? prev : next
       })
     } catch (err) {
-      // 初次加载失败才占满整屏；动作后重取失败只弹提示、保留现有列表，别把有效数据整片抹掉
-      if (isInitial) setError(gt("stash.loadFail", { err: String(err) }))
-      else message.warning(gt("stash.loadFail", { err: String(err) }))
+      setError(gt("stash.loadFail", { err: String(err) }))
     }
   }
   // 仅挂载时取一次；后续动作各自 await load() 刷新
   // biome-ignore-start lint/correctness/useExhaustiveDependencies: load 每轮渲染新建且闭包内只有
   // setState 与稳定引用，列入依赖会让每次重渲染都重新拉全量 stash 列表，违背「仅挂载一次」的本意
   useEffect(() => {
-    void load(true)
+    void load()
   }, [])
   // biome-ignore-end lint/correctness/useExhaustiveDependencies: 仅挂载豁免块结束
 
   const groups = data ?? []
-  const total = useMemo(() => groups.reduce((s, g) => s + g.stashes.length, 0), [groups])
   const allKeys = useMemo(() => groups.flatMap((g) => g.stashes.map((s) => skey(g.id, s.sha))), [groups])
+  const selCount = allKeys.filter((key) => sel.has(key)).length
 
-  const toggle = (k: string) =>
+  const select = (keys: string[], checked: boolean) =>
     setSel((prev) => {
       const next = new Set(prev)
-      if (next.has(k)) next.delete(k)
-      else next.add(k)
+      for (const key of keys) {
+        if (checked) next.add(key)
+        else next.delete(key)
+      }
       return next
     })
 
-  const viewDiff = (g: RepoStashes, sha: string) => viewStashDiff(g.id, sha, t("stash.diffTitle", { repo: g.displayName ?? g.name }))
+  const retry = async () => {
+    setBusy(true)
+    await load()
+    setBusy(false)
+  }
+
+  const viewDiff = (g: RepoStashes, s: StashEntry) => viewStashDiff(g.id, s.sha, t("stash.diffTitle", { repo: `${g.displayName ?? g.name} · ${s.ref}` }))
 
   const single = async (g: RepoStashes, s: StashEntry, action: "apply" | "pop") => {
     setBusy(true)
     try {
       await runStashApplyPop(g.id, s.sha, action, g.displayName ?? g.name, { t, message, onLog })
     } finally {
-      setBusy(false)
       await load()
+      setBusy(false)
     }
   }
 
@@ -78,7 +84,16 @@ export function StashView({ repoId, onLog }: { repoId?: string; onLog: (ok: bool
     if (items.length === 0) return
     modal.confirm({
       title: t("stash.dropConfirmTitle", { n: items.length }),
-      content: t("stash.dropConfirmBody"),
+      content: (
+        <>
+          <p>{t("stash.dropConfirmBody")}</p>
+          <div className="rr-stash-targets">
+            {items.map((item) => (
+              <div key={`${item.repoId}:${item.ref}`}>{item.name} · {item.ref}</div>
+            ))}
+          </div>
+        </>
+      ),
       okText: t("stash.dropConfirmOk"),
       okButtonProps: { danger: true },
       cancelText: t("modal.cancel"),
@@ -107,8 +122,8 @@ export function StashView({ repoId, onLog }: { repoId?: string; onLog: (ok: bool
         } catch (err) {
           message.error(t("stash.actionFail", { err: String(err) }))
         } finally {
-          setBusy(false)
           await load()
+          setBusy(false)
         }
       },
     })
@@ -117,65 +132,88 @@ export function StashView({ repoId, onLog }: { repoId?: string; onLog: (ok: bool
   const dropSelected = () =>
     confirmDrop(
       groups.flatMap((g) =>
-        g.stashes.filter((s) => sel.has(skey(g.id, s.sha))).map((s) => ({ repoId: g.id, sha: s.sha, name: g.displayName ?? g.name })),
+        g.stashes.filter((s) => sel.has(skey(g.id, s.sha))).map((s) => ({ repoId: g.id, sha: s.sha, ref: s.ref, name: g.displayName ?? g.name })),
       ),
     )
 
-  if (error) return <div className="rr-empty err">{error}</div>
-  if (data === null) return <div className="rr-empty">{t("stash.loading")}</div>
-  if (total === 0) return <div className="rr-empty">{t("stash.empty")}</div>
+  const failure = error && (
+    <div className="rr-stash-error" role="alert">
+      {error}
+      <Button loading={busy} onClick={retry}>{t("common.retry")}</Button>
+    </div>
+  )
+  if (data === null) return failure || <div className="rr-empty">{t("stash.loading")}</div>
+  if (allKeys.length === 0) return <div className="rr-empty">{t("stash.empty")}</div>
 
-  const selCount = sel.size
+  const locked = busy || error !== null
   return (
     <div className="rr-stash">
+      {failure}
       <div className="rr-stash-bar">
-        <span className="sum">{t("stash.count", { n: total, repos: groups.length })}</span>
         <Checkbox
-          checked={selCount > 0 && selCount === allKeys.length}
+          disabled={locked}
+          checked={selCount === allKeys.length}
           indeterminate={selCount > 0 && selCount < allKeys.length}
           onChange={(e) => setSel(e.target.checked ? new Set(allKeys) : new Set())}
         >
           {t("stash.selectAll")}
         </Checkbox>
-        <Button size="small" danger disabled={selCount === 0 || busy} onClick={dropSelected}>
+        <span className="sum">{t("stash.count", { n: allKeys.length, repos: groups.length })}</span>
+        <Button danger disabled={selCount === 0 || locked} onClick={dropSelected}>
           {t("stash.dropSelected", { n: selCount })}
         </Button>
       </div>
 
-      {groups.map((g) => (
-        <section key={g.id} className="rr-stash-repo">
-          <div className="rr-ghd">
-            <h2 className="nm" title={g.name}>{g.displayName ?? g.name}</h2>
-            <span className="ct">{g.stashes.length}</span>
-            <span className="ln" />
-          </div>
-          {g.stashes.map((s, i) => {
-            const k = skey(g.id, s.sha)
-            return (
-              // biome-ignore lint/suspicious/noArrayIndexKey: 序号兜底——两条 stash 撞同一 sha 时 key 也不会重复（它们字节相同，勾选联动可接受）
-              <div className={`rr-stash-row${sel.has(k) ? " on" : ""}`} key={`${s.sha}:${i}`}>
-                <Checkbox aria-label={cleanStashMessage(s.message) || g.name} checked={sel.has(k)} onChange={() => toggle(k)} />
-                <span className="age">{s.date ? relativeTime(s.date) : ""}</span>
-                {s.branch && <span className="br">{t("stash.onBranch", { branch: s.branch })}</span>}
-                <span className="msg" title={s.message}>
-                  {cleanStashMessage(s.message)}
-                </span>
-                <span className="stat">{t("stash.files", { files: s.files, ins: s.insertions, del: s.deletions })}</span>
-                <span className="acts">
-                  <StashActions
-                    t={t}
-                    busy={busy}
-                    onDiff={() => viewDiff(g, s.sha)}
-                    onApply={() => single(g, s, "apply")}
-                    onPop={() => single(g, s, "pop")}
-                    onDrop={() => confirmDrop([{ repoId: g.id, sha: s.sha, name: g.displayName ?? g.name }])}
-                  />
-                </span>
-              </div>
-            )
-          })}
-        </section>
-      ))}
+      {groups.map((g) => {
+        const name = g.displayName ?? g.name
+        const keys = g.stashes.map((s) => skey(g.id, s.sha))
+        const selected = keys.filter((k) => sel.has(k)).length
+        return (
+          <section key={g.id} className="rr-stash-repo">
+            <div className="rr-ghd">
+              <Checkbox
+                aria-label={`${t("stash.selectAll")} · ${name}`}
+                disabled={locked}
+                checked={selected > 0 && selected === keys.length}
+                indeterminate={selected > 0 && selected < keys.length}
+                onChange={(e) => select(keys, e.target.checked)}
+              />
+              <h2 className="nm" title={g.path}>{name}</h2>
+              <span className="ct">{keys.length}</span>
+              <bdi className="path" dir="ltr" title={g.path}>{g.path}</bdi>
+            </div>
+            {g.stashes.map((s, i) => {
+              const k = keys[i]
+              const label = cleanStashMessage(s.message) || s.ref
+              return (
+                // biome-ignore lint/suspicious/noArrayIndexKey: 序号兜底——两条 stash 撞同一 sha 时 key 也不会重复（它们字节相同，勾选联动可接受）
+                <div className={`rr-stash-row${sel.has(k) ? " on" : ""}`} key={`${s.sha}:${i}`}>
+                  <Checkbox aria-label={`${name} · ${s.ref} · ${label}`} checked={sel.has(k)} disabled={locked} onChange={(e) => select([k], e.target.checked)} />
+                  <div className="summary">
+                    <bdi className="msg" title={s.message}>{label}</bdi>
+                    <div className="meta">
+                      <bdi>{s.ref}</bdi>
+                      {s.branch && <span className="br">{t("stash.onBranch", { branch: s.branch })}</span>}
+                      {s.date && <span className="age" title={s.date}>{relativeTime(s.date)}</span>}
+                      <span className="stat">{t("stash.files", { files: s.files, ins: s.insertions, del: s.deletions })}</span>
+                    </div>
+                  </div>
+                  <div className="acts">
+                    <StashActions
+                      t={t}
+                      busy={locked}
+                      onDiff={() => viewDiff(g, s)}
+                      onApply={() => single(g, s, "apply")}
+                      onPop={() => single(g, s, "pop")}
+                      onDrop={() => confirmDrop([{ repoId: g.id, sha: s.sha, ref: s.ref, name }])}
+                    />
+                  </div>
+                </div>
+              )
+            })}
+          </section>
+        )
+      })}
 
       {diffNode}
     </div>

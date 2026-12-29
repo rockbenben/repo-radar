@@ -1,14 +1,9 @@
-import { Button, Dropdown, Modal } from "antd"
+import { Button, Modal } from "antd"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useT } from "../i18n"
+import { repoSeverity, severityClass } from "../lib/filter"
 import { remoteWeb } from "../lib/meta"
 import type { RepoStatus } from "../types"
-
-function sev(r: RepoStatus): string {
-  if (r.error || r.health.some((h) => h.severity === "error")) return "var(--crit)"
-  if (r.health.some((h) => h.severity === "warn")) return "var(--warn)"
-  return "var(--ok)"
-}
 
 export function CommandPalette({
   open,
@@ -26,13 +21,14 @@ export function CommandPalette({
   const t = useT()
   const [query, setQuery] = useState("")
   const [sel, setSel] = useState(0)
+  const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     if (open) {
       setQuery("")
       setSel(0)
-      // 打开后聚焦输入框
+      if (listRef.current) listRef.current.scrollTop = 0
       const t = setTimeout(() => inputRef.current?.focus(), 60)
       return () => clearTimeout(t)
     }
@@ -52,10 +48,10 @@ export function CommandPalette({
 
   const selectedIndex = Math.min(sel, results.length - 1)
 
-  // ⌘K 是启动器：选中回车 / 点整行都直接用编辑器打开
-  const pick = (r: RepoStatus | undefined) => {
-    if (!r) return
-    onOpen(r.id, "editor")
+  const selected = results[selectedIndex]
+  const remote = selected && remoteWeb(selected.remotes)
+  const launch = (repo: RepoStatus, target: "editor" | "terminal" | "explorer") => {
+    onOpen(repo.id, target)
     onClose()
   }
 
@@ -65,12 +61,16 @@ export function CommandPalette({
       onCancel={onClose}
       footer={null}
       closable={{ "aria-label": t("common.close") }}
-      width={560}
+      width={680}
       centered
       title={t("palette.title")}
       classNames={{ container: "rr-palette-container", body: "rr-palette-body" }}
     >
-      <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--line)" }}>
+      <div className="rr-palette-search">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8">
+          <circle cx="8.5" cy="8.5" r="6" />
+          <path d="m13 13 5 5" strokeLinecap="round" />
+        </svg>
         <input
           ref={inputRef}
           role="combobox"
@@ -82,6 +82,7 @@ export function CommandPalette({
           onChange={(e) => {
             setQuery(e.target.value)
             setSel(0)
+            if (listRef.current) listRef.current.scrollTop = 0
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing || selectedIndex < 0) return
@@ -93,99 +94,66 @@ export function CommandPalette({
               setSel(next)
               document.getElementById(`rr-palette-opt-${next}`)?.scrollIntoView({ block: "nearest", inline: "nearest" })
             } else if (e.key === "Enter") {
-              pick(results[selectedIndex])
+              launch(selected, "editor")
             }
           }}
           placeholder={t("palette.placeholder")}
-          className="mono rr-palette-input"
+          className="rr-palette-input"
         />
       </div>
-      <div className="rr-palette-results" role="listbox" id="rr-palette-list" aria-label={t("palette.placeholder")}>
+      <div ref={listRef} tabIndex={-1} className="rr-palette-results" role="listbox" id="rr-palette-list" aria-label={t("palette.placeholder")}>
         {results.length === 0 && (
-          <div style={{ padding: "28px 0", textAlign: "center", color: "var(--dim)", fontSize: 13 }}>{t("palette.noMatch")}</div>
+          <div className="rr-palette-empty">{t("palette.noMatch")}</div>
         )}
         {results.map((r, i) => (
-          // biome-ignore-start lint/a11y/useKeyWithClickEvents: 键盘路径按 WAI-ARIA 组合框模式
-          // 收在顶部输入框上（↑/↓/Enter），行本身不做焦点落点——每行挂 tabIndex 反而把
-          // 「8 行 × 每行几个动作按钮」塞进 Tab 序列，破坏 ⌘K 直达的用法
+          // biome-ignore lint/a11y/useKeyWithClickEvents: combobox 键盘操作由持焦的输入框处理。
           <div
             key={r.id}
             role="option"
-            id={`rr-palette-opt-${i}`}
             tabIndex={-1}
+            id={`rr-palette-opt-${i}`}
             aria-selected={i === selectedIndex}
-            onMouseEnter={() => setSel(i)}
-            onClick={() => pick(r)}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-              padding: "9px 10px",
-              borderRadius: 8,
-              cursor: "pointer",
-              background: i === selectedIndex ? "var(--seg-sel)" : "transparent",
-            }}
+            onClick={() => launch(r, "editor")}
+            className="rr-palette-item"
           >
-            <span style={{ width: 8, height: 8, borderRadius: "50%", background: sev(r), flex: "none" }} />
-            <span className="mono" style={{ color: "var(--hi)", fontSize: 13, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {r.name}
+            <span className="rr-palette-dot" style={{ background: `var(--${severityClass[repoSeverity(r)]})` }} />
+            <span className="rr-palette-info">
+              <bdi title={r.name}>{r.name}</bdi>
+              <span dir="ltr" title={r.path}>{r.path}</span>
             </span>
-            <span
-              style={{
-                color: "var(--dim)",
-                fontSize: 12,
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-                flex: 1,
+            {r.branch && <bdi className="rr-palette-branch" title={r.branch}>{r.branch}</bdi>}
+            <button
+              className="rr-palette-more"
+              type="button"
+              tabIndex={-1}
+              title={t("palette.more")}
+              aria-label={`${t("palette.more")} · ${r.name}`}
+              onClick={(e) => {
+                e.stopPropagation()
+                setSel(i)
+                inputRef.current?.focus({ preventScroll: true })
               }}
             >
-              {r.description ?? r.displayName ?? ""}
-            </span>
-            {/* biome-ignore lint/a11y/noStaticElementInteractions: 这层只是把按钮群的点击与行的
-                「直接用编辑器打开」隔开，交互全在内部的真 Button / 下拉菜单项上 */}
-            <span style={{ display: "flex", gap: 4, flex: "none" }} role="presentation" onClick={(e) => e.stopPropagation()}>
-              {/* 主按钮「编辑器」直出（与 Enter 同义），其余四颗收进 ⋯ 下拉（B-U2）——
-                  五颗文字按钮把行高撑大、把描述挤到 ~10 字，而描述正是搜索后确认「找对仓了吗」的关键 */}
-              <Button size="small" type="primary" ghost onClick={() => { onOpen(r.id, "editor"); onClose() }}>
-                {t("card.editor")}
-              </Button>
-              <Dropdown
-                trigger={["click"]}
-                menu={{
-                  items: [
-                    { key: "terminal", label: t("card.terminal") },
-                    { key: "explorer", label: t("card.dir") },
-                    { key: "copy", label: t("card.copy") },
-                    ...(remoteWeb(r.remotes) ? [{ key: "remote", label: t("palette.remote") }] : []),
-                  ],
-                  onClick: ({ key }) => {
-                    if (key === "terminal") onOpen(r.id, "terminal")
-                    else if (key === "explorer") onOpen(r.id, "explorer")
-                    else if (key === "copy") onCopyPath(r.path)
-                    else if (key === "remote") {
-                      const web = remoteWeb(r.remotes)
-                      if (web) window.open(web.url, "_blank", "noreferrer")
-                    }
-                    if (key !== "copy") onClose() // 复制不关面板，就地再选
-                  },
-                }}
-              >
-                <Button size="small" className="rr-palette-more" aria-label={t("palette.more")} title={t("palette.more")}>
-                  ⋯
-                </Button>
-              </Dropdown>
-            </span>
+              ⋯
+            </button>
           </div>
-          // biome-ignore-end lint/a11y/useKeyWithClickEvents: 行的豁免块结束
         ))}
       </div>
-      <div
-        className="mono"
-        style={{ padding: "8px 16px", borderTop: "1px solid var(--line)", color: "var(--dim)", fontSize: 10.5 }}
-      >
-        {t("palette.hint")}
-      </div>
+      {selected && (
+        <div className="rr-palette-actions">
+          <bdi title={selected.path}>{selected.name}</bdi>
+          <Button type="primary" onClick={() => launch(selected, "editor")}>{t("card.editor")}</Button>
+          <Button onClick={() => launch(selected, "terminal")}>{t("card.terminal")}</Button>
+          <Button onClick={() => launch(selected, "explorer")}>{t("card.dir")}</Button>
+          <Button onClick={() => onCopyPath(selected.path)} title={t("card.copyTip", { path: selected.path })}>{t("card.copy")}</Button>
+          {remote && (
+            <Button href={remote.url} target="_blank" rel="noreferrer" title={remote.url} onClick={onClose}>
+              {t("palette.remote")} ↗
+            </Button>
+          )}
+        </div>
+      )}
+      <div className="rr-palette-hint">{t("palette.hint")}</div>
     </Modal>
   )
 }

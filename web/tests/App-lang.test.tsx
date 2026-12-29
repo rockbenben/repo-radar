@@ -2,7 +2,7 @@
 import { App as AntApp, ConfigProvider } from "antd"
 import { useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import App from "../src/App"
 import { I18nProvider, type LangCode } from "../src/i18n"
 import type { BatchProgress, RepoStatus } from "../src/types"
@@ -253,4 +253,17 @@ it("combines the log status and text filters and offers a reset when nothing mat
   fireEvent.change(search, { target: { value: "gamma" } })
   fireEvent.click(screen.getByRole("button", { name: "清除筛选" }))
   expect(logTexts()).toEqual(["Pulled alpha", "Conflict in alpha", "Conflict in beta"])
+})
+
+it("opens the selected repository in the terminal even after the pointer passes another result", async () => {
+  stubFetch([repo({}), repo({ id: "r2", name: "second", path: "D:/repos/second" })])
+  render(<Harness />)
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true })
+  const palette = within(await screen.findByRole("dialog", { name: "命令面板" }))
+  fireEvent.click(await palette.findByRole("button", { name: /更多操作.*second/ }))
+  fireEvent.mouseEnter(palette.getByRole("option", { name: /demo/ }))
+  fireEvent.click(palette.getByRole("button", { name: /终\s*端/ }))
+  expect(fetch).toHaveBeenCalledWith("/api/repos/r2/open", expect.objectContaining({
+    body: JSON.stringify({ target: "terminal" }),
+  }))
 })

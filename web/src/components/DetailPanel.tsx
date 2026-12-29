@@ -3,11 +3,13 @@ import { useEffect, useRef, useState } from "react"
 import { githubRemoteUrl } from "../../../shared/src/github"
 import { useT } from "../i18n"
 import { errText } from "../lib/errText"
+import { repoSeverity, severityClass } from "../lib/filter"
 import { healthMessage } from "../lib/healthText"
 import { cleanStashMessage, isSideBranch, langColor, remoteWeb } from "../lib/meta"
 import { runStashApplyPop } from "../lib/stash"
 import { relativeTime } from "../lib/time"
 import type { CommitResult, GithubStatus, HeatmapDay, HeatmapResponse, RepoDetail, RepoDiff, RepoStatus, StashEntry } from "../types"
+import { DiffLines } from "./DiffLines"
 import { Heatmap } from "./Heatmap"
 import { StashActions } from "./StashActions"
 import { useStashDiff } from "./useStashDiff"
@@ -285,20 +287,25 @@ export function DetailPanel({
     await refreshDetail()
     setDiscarding(false)
   }
-  const viewStashDiff = (s: StashEntry) => viewStashDiffModal(repo.id, s.sha, t("stash.diffTitle", { repo: titleName }))
+  const viewStashDiff = (s: StashEntry) => viewStashDiffModal(repo.id, s.sha, t("stash.diffTitle", { repo: `${titleName} · ${s.ref}` }))
   const stashAct = async (s: StashEntry, action: "apply" | "pop") => {
     setStashBusy(s.sha)
     try {
       await runStashApplyPop(repo.id, s.sha, action, repo.name, { t, message, onLog })
     } finally {
-      setStashBusy(null)
       await refreshDetail()
+      setStashBusy(null)
     }
   }
   const dropStash = (s: StashEntry) => {
     modal.confirm({
       title: t("stash.dropConfirmTitle", { n: 1 }),
-      content: t("stash.dropConfirmBody"),
+      content: (
+        <>
+          <p>{t("stash.dropConfirmBody")}</p>
+          <div className="rr-stash-targets">{titleName} · {s.ref} · {cleanStashMessage(s.message)}</div>
+        </>
+      ),
       okText: t("stash.dropConfirmOk"),
       okButtonProps: { danger: true },
       cancelText: t("modal.cancel"),
@@ -313,8 +320,8 @@ export function DetailPanel({
             message.error(t("stash.actionFail", { err: res.message }))
           }
         } finally {
-          setStashBusy(null)
           await refreshDetail()
+          setStashBusy(null)
         }
       },
     })
@@ -405,24 +412,24 @@ export function DetailPanel({
   const nameMatch = /^(\d{3})-(.+)$/.exec(repo.name)
   const slot = nameMatch ? nameMatch[1] : ""
   const titleName = nameMatch ? nameMatch[2] : (repo.displayName ?? repo.name)
-  const sev = repo.error || repo.health.some((h) => h.severity === "error")
-    ? "crit"
-    : repo.health.some((h) => h.severity === "warn")
-      ? "warn"
-      : "ok"
+  const sev = severityClass[repoSeverity(repo)]
+  const stashSection = useRef<HTMLElement>(null)
 
   return (
     <Modal
       open
       onCancel={onClose}
       footer={null}
-      width="min(880px, 92vw)"
+      width="min(1060px, 96vw)"
+      closable={{ "aria-label": t("common.close") }}
       centered
       rootClassName="rr-detail"
       classNames={{ container: "rr-detail-container", body: "rr-detail-body" }}
       title={
         <span className="rr-d-title">
           <button type="button"
+            aria-pressed={repo.favorite}
+            aria-label={repo.favorite ? t("card.favOff") : t("card.favOn")}
             className={`rr-d-fav${repo.favorite ? " on" : ""}`}
             onClick={() => onPatchMeta(repo.id, { favorite: !repo.favorite })}
             title={repo.favorite ? t("card.favOff") : t("card.favOn")}
@@ -430,7 +437,7 @@ export function DetailPanel({
             ★
           </button>
           {slot && <span className="rr-c-slot">{slot}</span>}
-          <span className="mono nm">{titleName}</span>
+          <span className="nm" title={titleName}>{titleName}</span>
           {repo.archived && <span className="rr-d-arch" title={t("annun.archivedViewTip")}>{t("card.archived")}</span>}
         </span>
       }
@@ -446,8 +453,7 @@ export function DetailPanel({
                   <span className="br det" title={t("lamp.detachedTip")}>✖ {t("card.detached")}</span>
                 )}
                 <Select
-                  size="small"
-                  variant="borderless"
+                  aria-label={t("detail.switchBranch")}
                   className="rr-d-branchsel"
                   value={repo.branch ?? undefined}
                   placeholder={`⎇ ${t("detail.switchBranch")}`}
@@ -477,9 +483,10 @@ export function DetailPanel({
               </span>
             )}
             {changes === 0 && repo.branch !== null ? (
-              <span className="clean">✓ clean</span>
+              <span className="clean">✓ {t("card.clean")}</span>
             ) : (
               <>
+                {repo.dirty.conflicted > 0 && <span className="conflict">{t("queue.conflict", { n: repo.dirty.conflicted })}</span>}
                 {repo.dirty.staged > 0 && <span className="stg">+{repo.dirty.staged}</span>}
                 {repo.dirty.unstaged > 0 && <span className="mod">~{repo.dirty.unstaged}</span>}
                 {repo.dirty.untracked > 0 && <span className="mod">?{repo.dirty.untracked}</span>}
@@ -487,7 +494,14 @@ export function DetailPanel({
             )}
             {repo.ahead > 0 && <span className="ahead">↑{repo.ahead}</span>}
             {repo.behind > 0 && <span className="behind">↓{repo.behind}</span>}
-            {repo.stashCount > 0 && <span className="stash">stash {repo.stashCount}</span>}
+            {detail && detail.stashes.length > 0 ? (
+              <button type="button" className="stash" onClick={() => {
+                stashSection.current?.focus({ preventScroll: true })
+                stashSection.current?.scrollIntoView({ block: "nearest" })
+              }}>
+                {t("annun.stashView", { n: detail.stashes.length })} ↓
+              </button>
+            ) : repo.stashCount > 0 && <span>{t("annun.stashView", { n: repo.stashCount })}</span>}
             {repo.language && (
               <span className="lang">
                 <span className="ld" style={{ background: langColor(repo.language) }} />
@@ -498,367 +512,321 @@ export function DetailPanel({
           {repo.description !== null && <div className="desc">{repo.description}</div>}
         </div>
 
-        {/* 操作台：把卡片上最常用的动作（在编辑器/终端/资源管理器打开、复制路径、远程）搬进弹窗，与卡片底部导轨呼应 */}
         <div className="rr-d-console">
-          <div className="rr-d-rail">
-            <button type="button" className="seg" onClick={() => onOpen(repo.id, "editor")} title={t("card.openWith", { label: t("card.editor") })}>
-              {t("card.editor")}
-            </button>
-            <button type="button" className="seg" onClick={() => onOpen(repo.id, "terminal")} title={t("card.openWith", { label: t("card.terminal") })}>
-              {t("card.terminal")}
-            </button>
-            <button type="button" className="seg" onClick={() => onOpen(repo.id, "explorer")} title={t("card.openWith", { label: t("card.dir") })}>
-              {t("card.dir")}
-            </button>
-            <button type="button" className="seg" onClick={() => onCopyPath(repo.path)} title={t("card.copyTip", { path: repo.path })}>
-              {t("card.copy")}
-            </button>
-          </div>
-          {web && (
-            <a className="rr-d-remote" href={web.url} target="_blank" rel="noreferrer" title={web.url}>
-              ↗ {web.host}
-            </a>
-          )}
+          <Button type="primary" onClick={() => onOpen(repo.id, "editor")}>{t("card.editor")}</Button>
+          <Button onClick={() => onOpen(repo.id, "terminal")}>{t("card.terminal")}</Button>
+          <Button onClick={() => onOpen(repo.id, "explorer")}>{t("card.dir")}</Button>
+          <Button onClick={() => onCopyPath(repo.path)} title={t("card.copyTip", { path: repo.path })}>{t("card.copy")}</Button>
+          {web && <a className="rr-d-remote" href={web.url} target="_blank" rel="noreferrer" title={web.url}>{web.host} ↗</a>}
         </div>
 
         <div className="rr-d-cols">
-        <div className="rr-d-col">
-        <section>
-          <h3>{t("detail.sync")}</h3>
-          <div className="rr-d-syncrow">
-            {(["fetch", "pull", "push"] as const).map((a) => (
-              <Button
-                key={a}
-                size="small"
-                className="mono"
-                loading={syncing === a}
-                disabled={syncing !== null}
-                onClick={() => doSync(a)}
-                /* 三个动作的区别只在「会不会改动我的工作区」，按钮上又只有两个字：
-                   没有这句说明，用户分不清点哪个。tooltip 说清后果，不加新的交互 */
-                title={t(`detail.${a}Tip`)}
-              >
-                {t(`action.${a}`)}
-              </Button>
-            ))}
-            {(repo.ahead > 0 || repo.behind > 0) && (
-              <span className="rr-d-syncstate mono">
-                {repo.ahead > 0 && <span className="ahead">↑{repo.ahead}</span>}
-                {repo.behind > 0 && <span className="behind">↓{repo.behind}</span>}
-              </span>
-            )}
-          </div>
-          {(syncing || syncResult) && (
-            <div className={`rr-d-syncmsg mono ${syncing ? "running" : syncResult!.ok === null ? "unknown" : syncResult!.ok ? "ok" : "fail"}`}>
-              <span className="ic">{syncing ? "⟳" : syncResult!.ok === null ? "?" : syncResult!.ok ? "✓" : "✗"}</span>
-              {/* 回显**按钮上那个名字**，不是裸 git 子命令名：中文界面里按钮写「拉取」、
-                  回显却是 fetch，用户会以为自己点错了动作（action.fetch 早期就译成了「拉取」） */}
-              <span className="act">{t(`action.${syncing ?? syncResult!.action}`)}</span>
-              {!syncing && syncResult!.message && <span className="d" title={errText(t, syncResult!.message)}>· {errText(t, syncResult!.message)}</span>}
-            </div>
-          )}
-        </section>
-
-        <section>
-          <h3>{t("detail.health")}</h3>
-          {repo.error !== null && <div className="issue error">{t("detail.readFail", { err: repo.error })}</div>}
-          {repo.error === null && repo.health.length === 0 && (
-            <div className="issue" style={{ color: "var(--ok)" }}>
-              {t("detail.allGood")}
-            </div>
-          )}
-          {repo.health.map((h) => (
-            <div key={h.rule} className={`issue ${h.severity}`}>
-              · {healthMessage(t, h)}
-            </div>
-          ))}
-        </section>
-
-        {/* 便签紧跟体检（B-U3）：它是「下次要做什么」的回访锚点，原本排在标签分组之后，
-            改动多时被推到 76vh 滚动线以下，打开面板第一眼看不到 */}
-        <section>
-          <h3>{t("detail.note")}</h3>
-          <Input.TextArea
-            value={noteInput}
-            onChange={(e) => setNoteInput(e.target.value)}
-            onBlur={commitNote}
-            autoSize={{ minRows: 2, maxRows: 6 }}
-            placeholder={t("detail.notePlaceholder")}
-          />
-        </section>
-
-        {repo.mergedBranches.length > 0 && (
-          <section>
-            <h3>{t("detail.cleanBranches", { n: repo.mergedBranches.length })}</h3>
-            {repo.mergedBranches.map((b) => (
-              <div key={b} className="kv" style={{ color: "var(--text)" }}>
-                ⎇ {b} <span style={{ color: "var(--dim)" }}>· {t("detail.branchMerged")}</span>
-              </div>
-            ))}
-            <Button size="small" danger loading={pruning} style={{ marginTop: 8 }} onClick={pruneBranches}>
-              {t("detail.pruneBtn", { n: repo.mergedBranches.length })}
-            </Button>
-          </section>
-        )}
-
-        {changes > 0 && (
-          <section>
-            <h3>{t("detail.changes", { n: changes })}</h3>
-            <Button size="small" onClick={loadDiff}>
-              {diffOpen ? t("detail.hideDiff") : t("detail.viewDiff")}
-            </Button>
-            {diffOpen && (
-              <>
-                {diff && "untracked" in diff && diff.untracked.length > 0 && (
-                  <div className="kv" style={{ marginTop: 8 }}>
-                    {t("detail.untracked", { files: diff.untracked.join("、") })}
-                    <div>{t("detail.untrackedHint")}</div>
-                  </div>
-                )}
-                <div className="rr-diff" hidden={diff !== null && "untracked" in diff && diff.diff === "" && diff.untracked.length > 0}>
-                  {diff === null ? (
-                    <div className="ln" style={{ color: "var(--dim)" }}>
-                      {t("detail.diffLoading")}
-                    </div>
-                  ) : "error" in diff ? (
-                    <div className="ln">
-                      <span role="alert">{t("detail.readFail", { err: diff.error })}</span>
-                      <button type="button" className="rr-retry" onClick={fetchDiff}>{t("common.retry")}</button>
-                    </div>
-                  ) : diff.diff === "" ? (
-                    <div className="ln" style={{ color: "var(--dim)" }}>
-                      {t("detail.diffEmpty")}
-                    </div>
-                  ) : (
-                    diff.diff.split("\n").map((ln, i) => (
-                      // biome-ignore lint/suspicious/noArrayIndexKey: diff 整份重取时全量重渲染，行序即身份
-                      <div key={i} className="ln"
-                        style={{
-                          color:
-                            ln.startsWith("+") && !ln.startsWith("+++")
-                              ? "var(--ok)"
-                              : ln.startsWith("-") && !ln.startsWith("---")
-                                ? "var(--crit)"
-                                : ln.startsWith("@@")
-                                  ? "var(--sig)"
-                                  : "var(--dim)",
-                        }}
-                      >
-                        {ln || " "}
+          <div className="rr-d-col">
+            {changes > 0 && (
+              <section>
+                <div className="rr-d-section-head">
+                  <h3>{t("detail.changes", { n: changes })}</h3>
+                  <Button aria-expanded={diffOpen} onClick={loadDiff}>
+                    {diffOpen ? t("detail.hideDiff") : t("detail.viewDiff")}
+                  </Button>
+                </div>
+                {diffOpen && (
+                  <>
+                    {diff && "untracked" in diff && diff.untracked.length > 0 && (
+                      <div className="kv" style={{ marginTop: 8 }}>
+                        {t("detail.untracked", { files: diff.untracked.join("、") })}
+                        <div>{t("detail.untrackedHint")}</div>
                       </div>
-                    ))
-                  )}
-                </div>
-              </>
-            )}
-            <div className="rr-d-commitrow">
-              <Input
-                size="small"
-                value={commitMsg}
-                onChange={(e) => setCommitMsg(e.target.value)}
-                onPressEnter={doCommit}
-                placeholder={t("detail.commitPlaceholder")}
-                style={{ flex: 1 }}
-              />
-              <Checkbox checked={pushToo} onChange={(e) => setPushToo(e.target.checked)}>
-                <span className="rr-d-pushlbl">{t("detail.push")}</span>
-              </Checkbox>
-              <Button size="small" type="primary" ghost loading={committing} disabled={commitMsg.trim() === ""} onClick={doCommit}>
-                {t("detail.commit")}
-              </Button>
-            </div>
-            <div className="rr-d-actrow">
-              <Button size="small" loading={stashing} onClick={doCreateStash} title={t("detail.stashPushTip")}>
-                {t("detail.stashPush")}
-              </Button>
-              <Button size="small" type="text" danger className="rr-d-pushend" onClick={() => setDiscardOpen(true)}>
-                {t("detail.discard")}
-              </Button>
-            </div>
-          </section>
-        )}
-
-        <section>
-          <h3>{t("detail.tagsGroup")}</h3>
-          <div className="rr-d-tags">
-            {repo.tags.map((tag) => (
-              <Tag key={tag} closable onClose={() => removeTag(tag)} className="mono">
-                {tag}
-              </Tag>
-            ))}
-            <AutoComplete
-              size="small"
-              style={{ width: 110 }}
-              value={tagInput}
-              options={allTags.filter((tag) => !repo.tags.includes(tag)).map((tag) => ({ value: tag }))}
-              onChange={setTagInput}
-              onSelect={addTagValue}
-              onKeyDown={(e) => e.key === "Enter" && addTag()}
-              onBlur={addTag}
-              placeholder={t("detail.addTag")}
-            />
-          </div>
-          <div className="rr-d-metarow">
-            <AutoComplete
-              size="small"
-              style={{ width: 180 }}
-              value={groupInput}
-              options={groups.map((g) => ({ value: g }))}
-              onChange={setGroupInput}
-              onBlur={() => commitGroup(groupInput)}
-              onKeyDown={(e) => e.key === "Enter" && commitGroup(groupInput)}
-              placeholder={t("detail.group")}
-            />
-            <Button size="small" onClick={() => onPatchMeta(repo.id, { group: null })} title={t("detail.autoTip")}>
-              {t("detail.auto")}
-            </Button>
-            <Button
-              size="small"
-              type={repo.archived ? "primary" : "default"}
-              ghost={repo.archived}
-              className="rr-d-pushend"
-              onClick={() => onPatchMeta(repo.id, { archived: !repo.archived })}
-              title={t("detail.archiveTip")}
-            >
-              {repo.archived ? t("detail.unarchive") : t("detail.archive")}
-            </Button>
-          </div>
-        </section>
-        <section>
-          <h3>{t("settings.autoPull")}</h3>
-          <Select
-            size="small"
-            aria-label={t("settings.autoPull")}
-            style={{ minWidth: 155 }}
-            value={repo.autoPull == null ? "inherit" : repo.autoPull ? "on" : "off"}
-            options={[
-              { value: "inherit", label: t("settings.autoPullInherit") },
-              { value: "on", label: t("settings.autoPullOn") },
-              { value: "off", label: t("fetch.off") },
-            ]}
-            onChange={(mode) => onPatchMeta(repo.id, { autoPull: mode === "inherit" ? null : mode === "on" })}
-          />
-        </section>
-        </div>
-        <div className="rr-d-col">
-        <section>
-          <h3>{t("detail.heatmap")}</h3>
-          {heat === null ? <div className="issue info">{t("detail.loading")}</div> : <Heatmap days={heat} weeks={26} legend fill />}
-        </section>
-
-        <section>
-          <h3>{t("detail.recentCommits")}</h3>
-          {detail === null ? (
-            <div className="issue info">{t("detail.loading")}</div>
-          ) : detail.recentCommits.length === 0 ? (
-            <div className="issue info">{t("detail.emptyRepo")}</div>
-          ) : (
-            detail.recentCommits.map((c) => (
-              <div key={c.hash} className="commit">
-                <span className="t">{relativeTime(c.date)}</span> · {c.message}
-              </div>
-            ))
-          )}
-        </section>
-
-        {detail !== null && detail.stashes.length > 0 && (
-          <section>
-            <h3>Stash</h3>
-            {detail.stashes.map((s, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: 序号兜底——极罕见地两条 stash 撞同一 sha 时 key 也不会重复
-              <div key={`${s.sha}:${i}`} className="rr-d-stash">
-                <div className="line">
-                  {s.branch && <span className="br">{t("stash.onBranch", { branch: s.branch })}</span>}
-                  <span className="msg" title={s.message}>
-                    {cleanStashMessage(s.message)}
-                  </span>
-                  <span className="stat">{t("stash.files", { files: s.files, ins: s.insertions, del: s.deletions })}</span>
-                </div>
-                <div className="acts">
-                  <StashActions
-                    t={t}
-                    busy={stashBusy !== null}
-                    loading={stashBusy === s.sha}
-                    onDiff={() => viewStashDiff(s)}
-                    onApply={() => stashAct(s, "apply")}
-                    onPop={() => stashAct(s, "pop")}
-                    onDrop={() => dropStash(s)}
+                    )}
+                    <div className="rr-diff" hidden={diff !== null && "untracked" in diff && diff.diff === "" && diff.untracked.length > 0}>
+                      {diff === null ? (
+                        <div className="ln" style={{ color: "var(--dim)" }}>
+                          {t("detail.diffLoading")}
+                        </div>
+                      ) : "error" in diff ? (
+                        <div className="ln">
+                          <span role="alert">{t("detail.readFail", { err: diff.error })}</span>
+                          <button type="button" className="rr-retry" onClick={fetchDiff}>{t("common.retry")}</button>
+                        </div>
+                      ) : diff.diff === "" ? (
+                        <div className="ln" style={{ color: "var(--dim)" }}>
+                          {t("detail.diffEmpty")}
+                        </div>
+                      ) : (
+                        <DiffLines text={diff.diff} />
+                      )}
+                    </div>
+                  </>
+                )}
+                <div className="rr-d-commitrow">
+                  <Input
+                    aria-label={t("detail.commitPlaceholder")}
+                    value={commitMsg}
+                    onChange={(e) => setCommitMsg(e.target.value)}
+                    onPressEnter={doCommit}
+                    placeholder={t("detail.commitPlaceholder")}
                   />
+                  <Checkbox checked={pushToo} onChange={(e) => setPushToo(e.target.checked)}>
+                    <span className="rr-d-pushlbl">{t("detail.push")}</span>
+                  </Checkbox>
+                  <Button type="primary" loading={committing} disabled={commitMsg.trim() === ""} onClick={doCommit}>
+                    {t("detail.commit")}
+                  </Button>
                 </div>
-              </div>
-            ))}
-          </section>
-        )}
-
-        {repo.remotes.length > 0 && (
-          <section>
-            <h3>{t("detail.remote")}</h3>
-            {repo.remotes.map((r) => (
-              <div key={r.name} className="kv" title={r.url}>
-                {r.name} · {r.url}
-              </div>
-            ))}
-            {web && (
-              <a href={web.url} target="_blank" rel="noreferrer" className="rem" style={{ color: "var(--sig)", fontSize: 11 }}>
-                {t("detail.openHost", { host: web.host })}
-              </a>
+                <div className="rr-d-actrow">
+                  <Button loading={stashing} onClick={doCreateStash} title={t("detail.stashPushTip")}>
+                    {t("detail.stashPush")}
+                  </Button>
+                  <Button type="text" danger className="rr-d-pushend" onClick={() => setDiscardOpen(true)}>
+                    {t("detail.discard")}
+                  </Button>
+                </div>
+              </section>
             )}
-          </section>
-        )}
-
-        {githubRemoteUrl(repo.remotes) && (
-          <section>
-            <h3>{t("detail.github")}</h3>
-            {gh === null ? (
-              <Button size="small" onClick={loadGithub}>
-                {t("detail.queryGithub")}
-              </Button>
-            ) : gh === "loading" ? (
-              <div className="issue info">{t("detail.querying")}</div>
-            ) : !gh.ok ? (
-              /* 服务端只回**错误码**（没装 gh / 没登录 / 查询失败），文案按当前语言渲染；
-                 gh 的英文原文留在服务端日志，不再原样摊给用户 */
-              <div className="issue warn">{errText(t, gh.error) || t("detail.queryFail")}</div>
-            ) : (
-              <>
-                {/* 截断时显示「100+」：gh 有抓取上限，「100」与「恰好 100 个」不能长得一样 */}
-                <div className="kv" style={{ color: "var(--text)" }}>
-                  {t("detail.openPRs", { n: gh.prsTruncated ? `${gh.prs.length}+` : gh.prs.length })}
+            <section>
+              <h3>{t("detail.sync")}</h3>
+              <div className="rr-d-syncrow">
+                {(["fetch", "pull", "push"] as const).map((a) => (
+                  <Button
+                    key={a}
+                    loading={syncing === a}
+                    disabled={syncing !== null}
+                    onClick={() => doSync(a)}
+                    /* 三个动作的区别只在「会不会改动我的工作区」，按钮上又只有两个字：
+                       没有这句说明，用户分不清点哪个。tooltip 说清后果，不加新的交互 */
+                    title={t(`detail.${a}Tip`)}
+                  >
+                    {t(`action.${a}`)}
+                  </Button>
+                ))}
+              </div>
+              {(syncing || syncResult) && (
+                <div className={`rr-d-syncmsg mono ${syncing ? "running" : syncResult!.ok === null ? "unknown" : syncResult!.ok ? "ok" : "fail"}`}>
+                  <span className="ic">{syncing ? "⟳" : syncResult!.ok === null ? "?" : syncResult!.ok ? "✓" : "✗"}</span>
+                  {/* 回显**按钮上那个名字**，不是裸 git 子命令名：中文界面里按钮写「拉取」、
+                      回显却是 fetch，用户会以为自己点错了动作（action.fetch 早期就译成了「拉取」） */}
+                  <span className="act">{t(`action.${syncing ?? syncResult!.action}`)}</span>
+                  {!syncing && syncResult!.message && <span className="d" title={errText(t, syncResult!.message)}>· {errText(t, syncResult!.message)}</span>}
                 </div>
-                {gh.prs.map((p) => (
-                  <div key={p.number} className="kv">
-                    <a href={p.url} target="_blank" rel="noreferrer" style={{ color: "var(--sig)" }}>
-                      #{p.number} {p.title}
-                    </a>
-                    {p.isDraft && <span style={{ color: "var(--dim)" }}> · {t("detail.draft")}</span>}
+              )}
+            </section>
+            <section>
+              <h3>{t("detail.note")}</h3>
+              <Input.TextArea
+                value={noteInput}
+                onChange={(e) => setNoteInput(e.target.value)}
+                onBlur={commitNote}
+                autoSize={{ minRows: 2, maxRows: 6 }}
+                placeholder={t("detail.notePlaceholder")}
+              />
+            </section>
+            <section>
+              <h3>{t("detail.tagsGroup")}</h3>
+              <div className="rr-d-tags">
+                {repo.tags.map((tag) => (
+                  <Tag key={tag} closable onClose={() => removeTag(tag)} className="mono">
+                    {tag}
+                  </Tag>
+                ))}
+                <AutoComplete
+                  size="small"
+                  style={{ width: 110 }}
+                  value={tagInput}
+                  options={allTags.filter((tag) => !repo.tags.includes(tag)).map((tag) => ({ value: tag }))}
+                  onChange={setTagInput}
+                  onSelect={addTagValue}
+                  onKeyDown={(e) => e.key === "Enter" && addTag()}
+                  onBlur={addTag}
+                  placeholder={t("detail.addTag")}
+                />
+              </div>
+              <div className="rr-d-metarow">
+                <AutoComplete
+                  size="small"
+                  style={{ width: 180 }}
+                  value={groupInput}
+                  options={groups.map((g) => ({ value: g }))}
+                  onChange={setGroupInput}
+                  onBlur={() => commitGroup(groupInput)}
+                  onKeyDown={(e) => e.key === "Enter" && commitGroup(groupInput)}
+                  placeholder={t("detail.group")}
+                />
+                <Button size="small" onClick={() => onPatchMeta(repo.id, { group: null })} title={t("detail.autoTip")}>
+                  {t("detail.auto")}
+                </Button>
+                <Button
+                  size="small"
+                  type={repo.archived ? "primary" : "default"}
+                  ghost={repo.archived}
+                  className="rr-d-pushend"
+                  onClick={() => onPatchMeta(repo.id, { archived: !repo.archived })}
+                  title={t("detail.archiveTip")}
+                >
+                  {repo.archived ? t("detail.unarchive") : t("detail.archive")}
+                </Button>
+              </div>
+            </section>
+            <section>
+              <h3>{t("settings.autoPull")}</h3>
+              <Select
+                size="small"
+                aria-label={t("settings.autoPull")}
+                style={{ minWidth: 155 }}
+                value={repo.autoPull == null ? "inherit" : repo.autoPull ? "on" : "off"}
+                options={[
+                  { value: "inherit", label: t("settings.autoPullInherit") },
+                  { value: "on", label: t("settings.autoPullOn") },
+                  { value: "off", label: t("fetch.off") },
+                ]}
+                onChange={(mode) => onPatchMeta(repo.id, { autoPull: mode === "inherit" ? null : mode === "on" })}
+              />
+            </section>
+            {repo.mergedBranches.length > 0 && (
+              <section>
+                <h3>{t("detail.cleanBranches", { n: repo.mergedBranches.length })}</h3>
+                {repo.mergedBranches.map((b) => (
+                  <div key={b} className="kv" style={{ color: "var(--text)" }}>
+                    ⎇ {b} <span style={{ color: "var(--dim)" }}>· {t("detail.branchMerged")}</span>
                   </div>
                 ))}
-                {gh.run && (
-                  <div className="kv" style={{ marginTop: 4 }}>
-                    {gh.run.url ? (
-                      <a href={gh.run.url} target="_blank" rel="noreferrer" style={{ color: "var(--sig)" }}>
-                        {t("detail.latestCI", { workflow: gh.run.workflowName })}
-                      </a>
-                    ) : t("detail.latestCI", { workflow: gh.run.workflowName })}{" "}
-                    <span
-                      style={{
-                        color:
-                          gh.run.status !== "completed"
-                            ? "var(--warn)"
-                            : gh.run.conclusion === "success"
-                              ? "var(--ok)"
-                              : "var(--crit)",
-                      }}
-                    >
-                      {gh.run.status !== "completed" ? gh.run.status : (gh.run.conclusion ?? "?")}
-                    </span>
-                  </div>
-                )}
-              </>
+                <Button size="small" danger loading={pruning} style={{ marginTop: 8 }} onClick={pruneBranches}>
+                  {t("detail.pruneBtn", { n: repo.mergedBranches.length })}
+                </Button>
+              </section>
             )}
-          </section>
-        )}
-        </div>
+          </div>
+          <div className="rr-d-col">
+            <section>
+              <h3>{t("detail.health")}</h3>
+              {repo.error !== null && <div className="issue error">{t("detail.readFail", { err: repo.error })}</div>}
+              {repo.error === null && repo.health.length === 0 && (
+                <div className="issue" style={{ color: "var(--ok)" }}>
+                  {t("detail.allGood")}
+                </div>
+              )}
+              {repo.health.map((h) => (
+                <div key={h.rule} className={`issue ${h.severity}`}>
+                  · {healthMessage(t, h)}
+                </div>
+              ))}
+            </section>
+            {detail !== null && detail.stashes.length > 0 && (
+              <section ref={stashSection} tabIndex={-1}>
+                <h3>{t("annun.stashView", { n: detail.stashes.length })}</h3>
+                {detail.stashes.map((s, i) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: 序号兜底——极罕见地两条 stash 撞同一 sha 时 key 也不会重复
+                  <div key={`${s.sha}:${i}`} className="rr-d-stash">
+                    <div className="line">
+                      <bdi>{s.ref}</bdi>
+                      {s.branch && <span className="br">{t("stash.onBranch", { branch: s.branch })}</span>}
+                      <span className="msg" title={s.message}>
+                        {cleanStashMessage(s.message) || s.ref}
+                      </span>
+                      {s.date && <span title={s.date}>{relativeTime(s.date)}</span>}
+                      <span className="stat">{t("stash.files", { files: s.files, ins: s.insertions, del: s.deletions })}</span>
+                    </div>
+                    <div className="acts">
+                      <StashActions
+                        t={t}
+                        busy={stashBusy !== null}
+                        loading={stashBusy === s.sha}
+                        onDiff={() => viewStashDiff(s)}
+                        onApply={() => stashAct(s, "apply")}
+                        onPop={() => stashAct(s, "pop")}
+                        onDrop={() => dropStash(s)}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </section>
+            )}
+            <section>
+              <h3>{t("detail.recentCommits")}</h3>
+              {detail === null ? (
+                <div className="issue info">{t("detail.loading")}</div>
+              ) : detail.recentCommits.length === 0 ? (
+                <div className="issue info">{t("detail.emptyRepo")}</div>
+              ) : (
+                detail.recentCommits.map((c) => (
+                  <div key={c.hash} className="commit">
+                    <span className="t">{relativeTime(c.date)}</span><span dir="auto">{c.message}</span>
+                  </div>
+                ))
+              )}
+            </section>
+            <section>
+              <h3>{t("detail.heatmap")}</h3>
+              {heat === null ? <div className="issue info">{t("detail.loading")}</div> : <Heatmap days={heat} weeks={26} legend fill />}
+            </section>
+            {repo.remotes.length > 0 && (
+              <section>
+                <h3>{t("detail.remote")}</h3>
+                {repo.remotes.map((r) => (
+                  <div key={r.name} className="kv" title={r.url}>
+                    {r.name} · {r.url}
+                  </div>
+                ))}
+                {web && (
+                  <a href={web.url} target="_blank" rel="noreferrer" className="rem" style={{ color: "var(--sig)", fontSize: 11 }}>
+                    {t("detail.openHost", { host: web.host })}
+                  </a>
+                )}
+              </section>
+            )}
+
+            {githubRemoteUrl(repo.remotes) && (
+              <section>
+                <h3>{t("detail.github")}</h3>
+                {gh === null ? (
+                  <Button size="small" onClick={loadGithub}>
+                    {t("detail.queryGithub")}
+                  </Button>
+                ) : gh === "loading" ? (
+                  <div className="issue info">{t("detail.querying")}</div>
+                ) : !gh.ok ? (
+                  /* 服务端只回**错误码**（没装 gh / 没登录 / 查询失败），文案按当前语言渲染；
+                     gh 的英文原文留在服务端日志，不再原样摊给用户 */
+                  <div className="issue warn">{errText(t, gh.error) || t("detail.queryFail")}</div>
+                ) : (
+                  <>
+                    {/* 截断时显示「100+」：gh 有抓取上限，「100」与「恰好 100 个」不能长得一样 */}
+                    <div className="kv" style={{ color: "var(--text)" }}>
+                      {t("detail.openPRs", { n: gh.prsTruncated ? `${gh.prs.length}+` : gh.prs.length })}
+                    </div>
+                    {gh.prs.map((p) => (
+                      <div key={p.number} className="kv">
+                        <a href={p.url} target="_blank" rel="noreferrer" style={{ color: "var(--sig)" }}>
+                          #{p.number} {p.title}
+                        </a>
+                        {p.isDraft && <span style={{ color: "var(--dim)" }}> · {t("detail.draft")}</span>}
+                      </div>
+                    ))}
+                    {gh.run && (
+                      <div className="kv" style={{ marginTop: 4 }}>
+                        {gh.run.url ? (
+                          <a href={gh.run.url} target="_blank" rel="noreferrer" style={{ color: "var(--sig)" }}>
+                            {t("detail.latestCI", { workflow: gh.run.workflowName })}
+                          </a>
+                        ) : t("detail.latestCI", { workflow: gh.run.workflowName })}{" "}
+                        <span
+                          style={{
+                            color:
+                              gh.run.status !== "completed"
+                                ? "var(--warn)"
+                                : gh.run.conclusion === "success"
+                                  ? "var(--ok)"
+                                  : "var(--crit)",
+                          }}
+                        >
+                          {gh.run.status !== "completed" ? gh.run.status : (gh.run.conclusion ?? "?")}
+                        </span>
+                      </div>
+                    )}
+                  </>
+                )}
+              </section>
+            )}
+          </div>
         </div>
       </div>
 
