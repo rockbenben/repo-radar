@@ -151,6 +151,16 @@ export interface StashEntry {
   deletions: number
 }
 
+export interface IndexState {
+  staged: string[]
+  unstaged: string[]
+  untracked: string[]
+  conflicted: string[]
+  merging: boolean
+  branch: string | null
+  head: string | null
+}
+
 export interface RepoDetail {
   recentCommits: CommitInfo[]
   stashes: StashEntry[]

@@ -1,8 +1,10 @@
 import { type Context, Hono } from "hono"
+import { mergeBranch } from "./branch-merge"
 import { type Config, checkMinutes, INVALID_WORKLOG_EXPORT_PATH, loadConfig, mergeConfig, saveConfig, validateConfigPatch } from "./config"
 import { WsHub } from "./events"
 import { ACTION_ARGS, commitRepo, createBranch, createStash, deleteBranches, discardChanges, dropStashes, getMergedMainBranches, getRepoDetail, getRepoDiff, listStashes, type RepoAction, recentCommitDiff, repoId, stashAction, stashDiff, switchBranch } from "./git"
 import { getGithubStatus, githubRemoteUrl, githubSlug } from "./github"
+import { changeIndex, readIndex } from "./index-actions"
 import { isCalendarDay } from "./local-date"
 import { buildManifest, importManifest, isManifest } from "./manifest"
 import { mapLimit } from "./map-limit"
@@ -290,8 +292,24 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
   app.get("/api/repos/:id/diff", async (c) => {
     const repo = store.get(c.req.param("id"))
     if (!repo) return c.json({ error: "repo not found" }, 404)
-    return c.json(await getRepoDiff(repo.path))
+    return c.json(await getRepoDiff(repo.path, c.req.query("scope") === "staged"))
   })
+
+  app.get("/api/repos/:id/index", async (c) => {
+    const repo = store.get(c.req.param("id"))
+    if (!repo) return c.json({ error: "repo not found" }, 404)
+    return c.json(await withRepoTarget(repo, readIndex))
+  })
+
+  for (const [endpoint, apply] of [["index", changeIndex], ["merge", mergeBranch]] as const) {
+    app.post(`/api/repos/:id/${endpoint}`, (c) =>
+      mutateRepo(c, async (repo) => {
+        const body = await jsonBody(c)
+        if (!body || typeof body !== "object") return c.json({ error: "invalid body" }, 400)
+        return { result: await withRepoTarget(repo, path => apply(path, body)) }
+      }),
+    )
+  }
 
   // 按需查询 GitHub PR / CI（需本机 gh 已登录）；纯用户触发，无后台调用
   app.get("/api/repos/:id/github", async (c) => {
@@ -304,7 +322,7 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
   app.post("/api/repos/:id/commit", async (c) => {
     const repo = store.get(c.req.param("id"))
     if (!repo) return c.json({ error: "repo not found" }, 404)
-    let body: { message?: unknown; push?: unknown }
+    let body: { message?: unknown; push?: unknown; scope?: unknown; branch?: unknown; head?: unknown }
     try {
       body = await c.req.json()
     } catch {
@@ -313,7 +331,14 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
     if (typeof body.message !== "string" || body.message.trim() === "")
       return c.json({ error: "message must be a non-empty string" }, 400)
     const push = body.push === true
-    const r = await withRepoTarget(repo, (path) => commitRepo(path, body.message as string, push))
+    const { scope, branch, head } = body
+    let options: Parameters<typeof commitRepo>[3]
+    if (scope !== undefined) {
+      if ((scope !== "all" && scope !== "staged") || (branch !== null && typeof branch !== "string") ||
+          (head !== null && typeof head !== "string")) return c.json({ error: "invalid commit scope" }, 400)
+      options = { scope, branch, head }
+    }
+    const r = await withRepoTarget(repo, (path) => commitRepo(path, body.message as string, push, options))
     const updated = await store.refreshOne(repo.id, { skipCache: true }) // 刚 commit/push 过，见 RefreshOptions
     if (updated) hub.broadcast("repo:updated", { repo: updated })
     return c.json(r)

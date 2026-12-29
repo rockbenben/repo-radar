@@ -1,0 +1,71 @@
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { afterEach, expect, it } from "vitest"
+import { commitRepo } from "../src/git"
+import { changeIndex, readIndex } from "../src/index-actions"
+import { cleanupFixtures, git, makeRepo } from "./fixtures"
+
+afterEach(cleanupFixtures)
+
+it("stages literal filenames and unstages on an unborn branch without touching files", async () => {
+  const path = makeRepo({ commits: 0 })
+  const file = "-中文 [a].txt"
+  for (const name of [file, "-中文 a.txt"]) writeFileSync(join(path, name), "v")
+  const target = { file, branch: "main", head: null }
+  expect((await changeIndex(path, { ...target, action: "stage" })).ok).toBe(true)
+  expect(await readIndex(path)).toMatchObject({ staged: [file], untracked: ["-中文 a.txt"] })
+  expect((await changeIndex(path, { ...target, action: "unstage" })).ok).toBe(true)
+  expect((await readIndex(path)).staged).toEqual([])
+  expect(readFileSync(join(path, file), "utf8")).toBe("v")
+})
+
+it("commits only the selected index version and rejects superseded targets", async () => {
+  const path = makeRepo({ dirty: true })
+  const file = "f0.txt"
+  const { branch, head } = await readIndex(path)
+  const target = { branch, head, file, action: "stage" }
+  writeFileSync(join(path, file), "selected")
+  expect((await changeIndex(path, { ...target, file: "." })).ok).toBe(false)
+  expect((await changeIndex(path, target)).ok).toBe(true)
+  writeFileSync(join(path, file), "later")
+  expect(await readIndex(path)).toMatchObject({ staged: [file], unstaged: [file] })
+  const options = { scope: "staged", branch, head } as const
+  expect((await commitRepo(path, "selected", false, options)).ok).toBe(true)
+  expect(git(path, "show", "HEAD:f0.txt")).toBe("selected")
+  expect(await readIndex(path)).toMatchObject({ staged: [], unstaged: [file], untracked: ["new.txt"] })
+  expect((await changeIndex(path, target)).message).toBe("index.stale")
+  expect((await commitRepo(path, "stale", false, { ...options, scope: "all" })).ok).toBe(false)
+  unlinkSync(join(path, file))
+  mkdirSync(join(path, file))
+  writeFileSync(join(path, file, "private.txt"), "unselected")
+  expect((await changeIndex(path, { ...target, head: (await readIndex(path)).head })).ok).toBe(false)
+  expect((await readIndex(path)).staged).toEqual([])
+})
+
+it.each(["ours", "delete"])("requires explicit conflict resolution before completing a merge (%s)", async choice => {
+  const path = makeRepo()
+  const file = "f0.txt"
+  const filename = join(path, file)
+  git(path, "switch", "-qc", "other")
+  writeFileSync(filename, "theirs")
+  git(path, "commit", "-am", "theirs")
+  git(path, "switch", "-q", "main")
+  writeFileSync(filename, "ours")
+  git(path, "commit", "-am", "ours")
+  expect(() => git(path, "merge", "other")).toThrow()
+  const state = await readIndex(path)
+  expect(state).toMatchObject({ merging: true, conflicted: [file] })
+  const target = { file, head: state.head, branch: state.branch }
+  expect((await changeIndex(path, { ...target, action: "stage" })).ok).toBe(false)
+  expect((await changeIndex(path, { ...target, action: "resolve" })).message).toBe("index.markers")
+  expect((await commitRepo(path, "unsafe", false)).ok).toBe(false)
+  expect((await readIndex(path)).conflicted).toEqual([file])
+  if (choice === "ours") writeFileSync(filename, "ours")
+  else unlinkSync(filename)
+  expect((await changeIndex(path, { ...target, action: "resolve" })).ok).toBe(true)
+  expect(await readIndex(path)).toMatchObject({ merging: true, conflicted: [] })
+  expect((await commitRepo(path, "implicit", false)).ok).toBe(false)
+  expect((await commitRepo(path, "merge", false, { ...target, scope: "staged" })).ok).toBe(true)
+  expect(git(path, "show", "-s", "--format=%P", "HEAD").trim().split(" ")).toHaveLength(2)
+  expect((await readIndex(path)).merging).toBe(false)
+})

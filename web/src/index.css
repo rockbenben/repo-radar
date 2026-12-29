@@ -696,10 +696,6 @@ button.rr-c-lang:hover{border-color:var(--edge-h);color:var(--text)}
 .rr-d .kv{font:12px/1.65 var(--mono);color:var(--dim);overflow-wrap:anywhere}
 .rr-working-tree{margin-bottom:14px}
 .rr-working-tree .rr-d-section-head{margin-bottom:12px}
-.rr-change-counts{display:flex;gap:6px 12px;flex-wrap:wrap;margin-inline-end:auto;font-size:12px;color:var(--dim)}
-.rr-change-counts span{background:var(--panel2);padding:3px 8px;border-radius:6px}
-.rr-change-counts b{color:var(--hi);font-variant-numeric:tabular-nums}
-.rr-change-counts strong{color:var(--crit)}
 .rr-d-actrow kbd{font:12px var(--mono);padding:1px 4px;border-radius:4px;border:1px solid currentColor}
 .rr-history input::placeholder{color:var(--dim)}
 .rr-history-list{margin-top:8px;max-height:clamp(230px,38dvh,390px);overflow:auto;overscroll-behavior:contain}

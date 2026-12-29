@@ -1,4 +1,4 @@
-import { App as AntdApp, AutoComplete, Button, Checkbox, Input, Modal, Select, Tag } from "antd"
+import { App as AntdApp, AutoComplete, Button, Checkbox, Input, Modal, Segmented, Select, Tag } from "antd"
 import { useEffect, useRef, useState } from "react"
 import { githubRemoteUrl, githubSlug } from "../../../shared/src/github"
 import { useT } from "../i18n"
@@ -8,12 +8,13 @@ import { healthMessage } from "../lib/healthText"
 import { cleanStashMessage, isSideBranch, langColor, remoteWeb } from "../lib/meta"
 import { runStashApplyPop } from "../lib/stash"
 import { relativeTime } from "../lib/time"
-import type { CommitResult, HeatmapResponse, RepoDetail, RepoDiff, RepoStatus, StashEntry } from "../types"
+import type { CommitResult, HeatmapResponse, IndexState, RepoDetail, RepoDiff, RepoStatus, StashEntry } from "../types"
 import { BranchPanel } from "./BranchPanel"
 import { CommitHistory } from "./CommitHistory"
 import { DiffLines } from "./DiffLines"
 import { GithubPanel } from "./GithubPanel"
 import { Heatmap } from "./Heatmap"
+import { type IndexAction, IndexPanel } from "./IndexPanel"
 import { RemotePanel } from "./RemotePanel"
 import { modifier } from "./ShortcutHelp"
 import { StashActions } from "./StashActions"
@@ -72,6 +73,18 @@ export function DetailPanel({
   const [noteInput, setNoteInput] = useState(repo.note ?? "")
   const [diff, setDiff] = useState<RepoDiff | { error: string } | null>(null)
   const [diffOpen, setDiffOpen] = useState(false)
+  const { result: indexResult, retry: refreshIndex } = usePanelData<IndexState>(`/api/repos/${repo.id}/index`)
+  const index = indexResult.status === "ready" && indexResult.data?.conflicted ? indexResult.data : null
+  const [indexWrite, setIndexWrite] = useState<{ action: IndexAction; file: string } | null>(null)
+  const [mergeBusy, setMergeBusy] = useState(false)
+  const [scope, setScope] = useState<"staged" | "all" | null>(null)
+  const conflicts = index?.conflicted.length ?? repo.dirty.conflicted
+  const merging = !!index?.merging
+  const stagedOnly = merging || (scope ? scope === "staged" : (index?.staged.length ?? repo.dirty.staged) > 0)
+  const diffStaged = stagedOnly && !conflicts
+  useEffect(() => {
+    if (index?.staged.length || index?.merging) setScope(current => current ?? "staged")
+  }, [index])
   const [commitMsg, setCommitMsg] = useState("")
   const [pushToo, setPushToo] = useState(false)
   const [committing, setCommitting] = useState(false)
@@ -105,11 +118,13 @@ export function DetailPanel({
   // 在途 diff 请求的令牌：先后两次取回的顺序不保证，晚到的旧响应绝不能覆盖新内容
   // （与 useStashDiff 同一手法）。上一版靠「拉过就不再拉」回避了这件事，而那正是本次要修的 bug
   const diffReq = useRef(0)
+  const requestedStaged = useRef(false)
   const fetchDiff = async () => {
+    requestedStaged.current = diffStaged
     const seq = ++diffReq.current
     setDiff(null)
     try {
-      const r = await fetch(`/api/repos/${repo.id}/diff`)
+      const r = await fetch(`/api/repos/${repo.id}/diff${diffStaged ? "?scope=staged" : ""}`)
       if (!r.ok) throw new Error(`HTTP ${r.status}`)
       const d = (await r.json()) as RepoDiff
       if (seq === diffReq.current) setDiff(d)
@@ -136,15 +151,22 @@ export function DetailPanel({
     setDiff(null)
     setDiffOpen(false)
   }
+  useEffect(() => {
+    if (index && diffOpen && requestedStaged.current !== diffStaged) {
+      diffReq.current++
+      setDiffOpen(false)
+      setDiff(null)
+    }
+  }, [diffOpen, diffStaged, index])
   const doCommit = async () => {
     const msg = commitMsg.trim()
-    if (!msg || committing || stashing || discarding || switching || creatingBranch) return
+    if (!index || !canCommit) return
     setCommitting(true)
     try {
       const r = await fetch(`/api/repos/${repo.id}/commit`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ message: msg, push: pushToo }),
+        body: JSON.stringify({ message: msg, push: pushToo, scope: stagedOnly ? "staged" : "all", branch: index.branch, head: index.head }),
       })
       const data = (await r.json()) as CommitResult
       if (data.ok) {
@@ -158,14 +180,18 @@ export function DetailPanel({
         else message.success(toast)
         onLog(true, t("msg.commitLog", { name: repo.name, msg }) + (pushToo ? t("msg.commitPush") : ""))
         setCommitMsg("")
+        setScope(null)
+        setPushToo(false)
         closeDiff()
       } else {
-        message.error(`${t("msg.commitFail")}: ${data.detail ?? data.message}`)
-        onLog(false, t("msg.commitFailLog", { name: repo.name, msg: data.detail ?? data.message }))
+        const reason = data.message === "index.stale" ? t("index.stale") : data.detail ?? data.message
+        message.error(`${t("msg.commitFail")}: ${reason}`)
+        onLog(false, t("msg.commitFailLog", { name: repo.name, msg: reason }))
       }
     } catch (err) {
       message.error(`${t("msg.commitFail")}: ${String(err)}`)
     } finally {
+      await refreshIndex()
       setCommitting(false)
     }
   }
@@ -176,6 +202,66 @@ export function DetailPanel({
       <span className="rr-hint" dir="ltr">{repo.path}</span>
     </div>
   )
+
+  const updateIndex = async (action: IndexAction, file: string) => {
+    if (writing || !index) return
+    setIndexWrite({ action, file })
+    try {
+      const res = await postResult("index", { action, file, branch: index.branch, head: index.head })
+      if (res.ok) {
+        setScope("staged")
+        closeDiff()
+      } else {
+        message.error(t(["index.stale", "index.markers"].includes(res.message) ? res.message : "index.failed"))
+      }
+      await refreshIndex()
+    } finally {
+      setIndexWrite(null)
+    }
+  }
+
+  const confirmMerge = (source: string) => {
+    if (!index?.head || !repo.branch || writing || merging) return
+    const target = repo.branch
+    modal.confirm({
+      centered: true,
+      className: "rr-confirm",
+      focusable: { autoFocusButton: "cancel" },
+      title: t("merge.title"),
+      content: (
+        <div className="rr-form">
+          {repoTarget}
+          <div dir="ltr" className="rr-merge-flow"><bdi>{source}</bdi> → <bdi>{target}</bdi></div>
+          <div>{t("merge.hint")}</div>
+        </div>
+      ),
+      okText: t("merge.action"),
+      cancelText: t("modal.cancel"),
+      onOk: async () => {
+        setMergeBusy(true)
+        try {
+          const result = await postResult("merge", { source, target, head: index.head })
+          const key = result.message.startsWith("merge.") ? result.message : "merge.failed"
+          const text = t(key)
+          onLog(result.ok, `${repo.name} · ${source} → ${target} · ${text}`)
+          if (key === "merge.conflict") message.warning(text)
+          else if (result.ok) message.success(text)
+          else message.error(text)
+          if (result.ok || key === "merge.conflict") {
+            setBranchesOpen(false)
+            if (key === "merge.pending" || key === "merge.conflict") {
+              setScope("staged")
+              setPushToo(false)
+              setCommitMsg(current => current || `Merge branch '${source}' into ${target}`)
+            }
+          }
+          await Promise.all([refreshIndex(), refreshDetail()])
+        } finally {
+          setMergeBusy(false)
+        }
+      },
+    })
+  }
 
   const confirmPrune = () => {
     const names = repo.mergedBranches
@@ -428,7 +514,7 @@ export function DetailPanel({
    * 只在指纹**变过**之后才动：首次取数由上面按 repo.id 的 effect 负责，这里补的是「面板开着
    * 期间又变了」。仓库切换会重挂载，ref 跟着重新初始化
    */
-  const stamp = `${repo.lastCommit?.hash ?? ""}|${repo.dirty.staged}|${repo.dirty.unstaged}|${repo.dirty.untracked}|${repo.dirty.conflicted}`
+  const stamp = `${repo.branch}|${repo.lastCommit?.hash ?? ""}|${repo.dirty.staged}|${repo.dirty.unstaged}|${repo.dirty.untracked}|${repo.dirty.conflicted}`
   const syncedStamp = useRef(stamp)
   // biome-ignore-start lint/correctness/useExhaustiveDependencies: 触发集刻意只有 stamp——diffOpen/changes
   // 只是本次指纹变更时读一眼的现值，列入依赖会让「展开/收起 diff」反过来触发详情重取；
@@ -436,6 +522,11 @@ export function DetailPanel({
   useEffect(() => {
     if (syncedStamp.current === stamp) return
     syncedStamp.current = stamp
+    if (!changes) {
+      setScope(null)
+      setPushToo(false)
+    }
+    void refreshIndex()
     void refreshDetail()
     // 正展开着就直接重取，不能只清空：clean 之后 diff===null 渲染的是「加载中」，
     // 而没有任何东西会再去取它，那块正文就永远停在加载中了
@@ -453,7 +544,11 @@ export function DetailPanel({
   const titleName = nameMatch ? nameMatch[2] : (repo.displayName ?? repo.name)
   const sev = severityClass[repoSeverity(repo)]
   const stashSection = useRef<HTMLElement>(null)
-  const writing = committing || stashing || discarding || switching || creatingBranch || pruning || !!syncing || !!stashBusy
+  const writing = mergeBusy || !!indexWrite || committing || stashing || discarding || switching || creatingBranch || pruning || !!syncing || !!stashBusy
+  const canCommit = !!index && !writing && !conflicts && !!commitMsg.trim() && index.branch === repo.branch &&
+    (merging || index.staged.length > 0 || (!stagedOnly && (index.unstaged.length > 0 || index.untracked.length > 0)))
+  const indexCount = index ? index.staged.length + index.unstaged.length + index.untracked.length + index.conflicted.length : changes
+
 
   return (
     <Modal
@@ -501,7 +596,7 @@ export function DetailPanel({
               )}
               {repo.branch !== null && isSideBranch(repo.branch) && <span className="side">{t("card.nonMain")}</span>}
             </span>
-            {changes === 0 && repo.branch !== null && <span className="clean">✓ {t("card.clean")}</span>}
+            {changes === 0 && !merging && repo.branch !== null && <span className="clean">✓ {t("card.clean")}</span>}
             {repo.ahead > 0 && <span className="ahead">↑{repo.ahead}</span>}
             {repo.behind > 0 && <span className="behind">↓{repo.behind}</span>}
             {detail && detail.stashes.length > 0 ? (
@@ -531,23 +626,31 @@ export function DetailPanel({
         </div>
 
         {branchesOpen && detail && (
-          <BranchPanel repo={repo} detail={detail} busy={writing} onSwitch={doSwitch}
+          <BranchPanel repo={repo} detail={detail} busy={writing || merging || conflicts > 0} onSwitch={doSwitch}
+            onMerge={index?.head ? confirmMerge : undefined}
             onCreate={() => setNewBranchOpen(true)} onPrune={confirmPrune} />
         )}
-        {changes > 0 && (
+        {(indexCount > 0 || merging || indexResult.status === "error") && (
           <section className="rr-working-tree">
             <div className="rr-d-section-head">
-              <h3>{t("detail.changes", { n: changes })}</h3>
-              <div className="rr-change-counts">
-                {repo.dirty.conflicted > 0 && <strong>{t("queue.conflict", { n: repo.dirty.conflicted })}</strong>}
-                {(["staged", "unstaged", "untracked"] as const).map(k => repo.dirty[k] > 0 && (
-                  <span key={k}>{t(`git.${k}`)} <b>{repo.dirty[k]}</b></span>
-                ))}
-              </div>
+              <h3>{t("detail.changes", { n: indexCount })}</h3>
+              <Button type="text" className="rr-d-pushend" disabled={writing} loading={indexResult.status === "loading"}
+                onClick={() => { void refreshIndex(); if (diffOpen) void fetchDiff() }}>↻ {t("index.refresh")}</Button>
               <Button aria-expanded={diffOpen} onClick={loadDiff}>
                 {diffOpen ? t("detail.hideDiff") : t("detail.viewDiff")}
               </Button>
             </div>
+            {indexResult.status === "loading" && <StatePanel compact kind="loading" title={t("common.loading")} />}
+            {indexResult.status === "error" && <StatePanel compact kind="error" title={t("detail.readFail", { err: indexResult.error })} />}
+            {merging && !conflicts && <div role="status" className="rr-merge-status">{t("merge.pending")}</div>}
+            {index && <IndexPanel index={index} busy={writing} pending={indexWrite} onChange={updateIndex}
+              onEditor={() => onOpen(repo.id, "editor")} />}
+            {!conflicts && <div className="rr-commit-scope">
+              <Segmented<"staged" | "all"> aria-label={t("index.scope")} disabled={writing || merging || !index}
+                options={[{ value: "staged", label: t("index.stagedOnly") }, { value: "all", label: t("index.all") }]}
+                value={stagedOnly ? "staged" : "all"} onChange={value => { setScope(value); closeDiff() }} />
+              <span className="rr-hint">{t(stagedOnly ? "index.stagedHint" : "git.commitAll")}</span>
+            </div>}
             {diffOpen && (
               diff === null ? <StatePanel compact kind="loading" title={t("detail.diffLoading")} />
               : "error" in diff ? (
@@ -571,18 +674,17 @@ export function DetailPanel({
                 }}
                 placeholder={t("detail.commitPlaceholder")}
               />
-              <div className="rr-hint">{t("git.commitAll")}</div>
             </div>
             <div className="rr-d-actrow">
-              <Button loading={stashing} disabled={writing} onClick={doCreateStash} title={t("detail.stashPushTip")}>
+              <Button loading={stashing} disabled={writing || merging || !!conflicts} onClick={doCreateStash} title={t("detail.stashPushTip")}>
                 {t("detail.stashPush")}
               </Button>
-              <Button type="text" danger disabled={writing} onClick={() => setDiscardOpen(true)}>{t("detail.discard")}</Button>
-              <Checkbox className="rr-d-pushend" disabled={writing} checked={pushToo} onChange={e => setPushToo(e.target.checked)}>
+              <Button type="text" danger disabled={writing || merging || !!conflicts} onClick={() => setDiscardOpen(true)}>{t("detail.discard")}</Button>
+              <Checkbox className="rr-d-pushend" disabled={writing || !!conflicts} checked={pushToo} onChange={e => setPushToo(e.target.checked)}>
                 {t("detail.push")}
               </Checkbox>
-              <Button type="primary" loading={committing} disabled={writing || !commitMsg.trim()} onClick={doCommit}>
-                {t("detail.commit")} <kbd dir="ltr">{modifier} ↵</kbd>
+              <Button type="primary" loading={committing} disabled={!canCommit} onClick={doCommit}>
+                {t(merging ? "merge.finish" : "detail.commit")} <kbd dir="ltr">{modifier} ↵</kbd>
               </Button>
             </div>
           </section>
@@ -603,7 +705,7 @@ export function DetailPanel({
             </div>
             <div className="rr-d-syncrow">
               {(["fetch", "pull", "push"] as const).map(a => (
-                <Button key={a} loading={syncing === a} disabled={writing}
+                <Button key={a} loading={syncing === a} disabled={writing || (a !== "fetch" && (merging || !!conflicts))}
                   type={suggested === a && a !== "fetch" ? "primary" : "default"}
                   onClick={() => doSync(a)} title={t(`detail.${a}Tip`)}>
                   <span aria-hidden="true">{a === "fetch" ? "↻" : a === "pull" ? "↓" : "↑"}</span>

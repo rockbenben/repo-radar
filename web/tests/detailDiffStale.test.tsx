@@ -26,6 +26,7 @@ const stub = (dirty: DirtyCounts, hash = "aaa"): RepoStatus => ({
 })
 const dirty = (unstaged: number): DirtyCounts => ({ staged: 0, unstaged, untracked: 0, conflicted: 0 })
 
+const emptyIndex = { branch: "main", head: "aaa", merging: false, conflicted: [], staged: [], unstaged: [], untracked: [] }
 const noop = () => {}
 const panel = (repo: RepoStatus) => (
   <ConfigProvider>
@@ -336,6 +337,7 @@ it("does not label a failed detail request as an empty repository", async () => 
   let attempts = 0
   vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
     if (String(input).includes("/heatmap")) return Response.json({ days: [] })
+    if (String(input).endsWith("/index")) return Response.json(emptyIndex)
     if (++attempts === 1) return new Response(null, { status: 503 })
     return Response.json({ recentCommits: [], stashes: [], branches: [], remoteBranches: [] })
   }))
@@ -356,6 +358,7 @@ it("reviews tracked and untracked files without narrowing the scope of the commi
   ].join("\n")
   const posts: unknown[] = []
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/index")) return Response.json({ ...emptyIndex, unstaged: ["index.ts", "docs.txt"], untracked: ["notes.md"] })
     if (url.endsWith("/diff")) return Response.json({ diff: patch, untracked: ["notes.md"] })
     if (init?.method === "POST") {
       posts.push(JSON.parse(String(init.body)))
@@ -368,9 +371,9 @@ it("reviews tracked and untracked files without narrowing the scope of the commi
   expect(await screen.findByText("+const after = 2")).toBeTruthy()
   fireEvent.click(screen.getByText("并排"))
   expect(document.querySelector(".rr-code-pair")?.textContent).toContain("const before")
-  fireEvent.click(screen.getByRole("button", { name: /docs.txt/ }))
+  fireEvent.click(screen.getByRole("button", { name: /^(?!暂存).*docs.txt/ }))
   expect(screen.getByText("+after docs")).toBeTruthy()
-  fireEvent.click(screen.getByRole("button", { name: /notes.md/ }))
+  fireEvent.click(screen.getByRole("button", { name: /^(?!暂存).*notes.md/ }))
   expect(screen.queryByText("+after docs")).toBeNull()
   expect(screen.getByText(/这里只显示文件名/)).toBeTruthy()
   const input = screen.getByLabelText(/提交信息/)
@@ -379,5 +382,57 @@ it("reviews tracked and untracked files without narrowing the scope of the commi
   fireEvent.keyDown(input, { key: "Enter", ctrlKey: true, isComposing: true })
   expect(posts).toEqual([])
   fireEvent.keyDown(input, { key: "Enter", ctrlKey: true })
-  await waitFor(() => expect(posts).toEqual([{ message: "Update docs\n\nDetails", push: false }]))
+  await waitFor(() => expect(posts).toEqual([{ message: "Update docs\n\nDetails", push: false, scope: "all", branch: "main", head: "aaa" }]))
+})
+
+it("只提交暂存内容，取消最后一项后不会自动扩大提交范围", async () => {
+  const calls: unknown[] = []
+  let staged = true
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/index")) {
+      if (init?.method === "POST") {
+        calls.push(JSON.parse(String(init.body)))
+        staged = false
+        return Response.json({ result: { ok: true } })
+      }
+      return Response.json({ ...emptyIndex, staged: staged ? ["a.ts"] : [], unstaged: staged ? ["b.ts"] : ["b.ts", "a.ts"] })
+    }
+    if (url.endsWith("/diff?scope=staged")) return Response.json({ diff: "+staged change", untracked: [] })
+    return Response.json({ branches: [], remoteBranches: [], recentCommits: [], stashes: [], days: [] })
+  }))
+  render(panel(stub({ ...dirty(1), staged: 1 })))
+  const button = await screen.findByRole("button", { name: "取消暂存 · a.ts" })
+  fireEvent.click(screen.getByText("查看 diff"))
+  await screen.findByText("+staged change")
+  fireEvent.change(screen.getByLabelText(/提交信息/), { target: { value: "One" } })
+  fireEvent.click(button)
+  await screen.findByRole("button", { name: "暂存 · a.ts" })
+  fireEvent.keyDown(screen.getByLabelText(/提交信息/), { key: "Enter", ctrlKey: true })
+  expect(calls).toEqual([{ action: "unstage", file: "a.ts", branch: "main", head: "aaa" }])
+  expect(screen.getByText(/未暂存的改动不会/)).toBeTruthy()
+})
+
+it("冲突解决前阻止快捷提交，标记解决后只提交合并暂存区", async () => {
+  const calls: unknown[] = []
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      calls.push(JSON.parse(String(init.body)))
+      return Response.json({ result: { ok: true }, ok: true })
+    }
+    if (url.endsWith("/index")) return Response.json({ ...emptyIndex, merging: true, conflicted: calls.length ? [] : ["a.ts"] })
+    return Response.json({ branches: [], remoteBranches: [], recentCommits: [], stashes: [], days: [] })
+  }))
+  render(panel(stub({ ...dirty(0), conflicted: 1 })))
+  const resolve = await screen.findByRole("button", { name: "标记已解决 · a.ts" })
+  const input = screen.getByLabelText(/提交信息/)
+  fireEvent.change(input, { target: { value: "Merge work" } })
+  fireEvent.keyDown(input, { key: "Enter", ctrlKey: true })
+  expect(calls).toEqual([])
+  fireEvent.click(resolve)
+  await screen.findByText(/合并中，检查暂存区/)
+  fireEvent.keyDown(input, { key: "Enter", ctrlKey: true })
+  await waitFor(() => expect(calls).toEqual([
+    { action: "resolve", file: "a.ts", branch: "main", head: "aaa" },
+    { message: "Merge work", push: false, scope: "staged", branch: "main", head: "aaa" },
+  ]))
 })

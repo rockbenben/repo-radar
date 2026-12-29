@@ -7,6 +7,7 @@ import { DEFAULT_PORT } from "../src/port"
 import { pendingRepoOps } from "../src/queue"
 import { createApi } from "../src/routes"
 import { RepoStore } from "../src/store"
+import type { IndexState, RepoDiff } from "../src/types"
 import { cleanupFixtures, git, makeRepo } from "./fixtures"
 
 afterAll(cleanupFixtures)
@@ -837,6 +838,28 @@ describe("api", () => {
       expect((await get("0".repeat(64))).status).toBe(404)
       expect((await get(root)).status).toBe(404)
       expect(await (await get(git(t.repo, "rev-parse", "HEAD~9").trim())).json()).toEqual({ diff: "" })
+    } finally {
+      t.cleanup()
+    }
+  })
+
+  it("stages and reviews one file before a staged-only commit", async () => {
+    const t = setup()
+    try {
+      writeFileSync(join(t.repo, "one.txt"), "only this")
+      writeFileSync(join(t.repo, "two.txt"), "leave this")
+      await t.store.refreshAll()
+      const base = `/api/repos/${t.store.list()[0].id}`
+      const { head, branch } = await (await t.app.request(`${base}/index`)).json() as IndexState
+      const post = (endpoint: string, fields: object) => t.app.request(`${base}/${endpoint}`, {
+        method: "POST", body: JSON.stringify({ branch, head, ...fields }),
+      })
+      expect(await (await post("index", { action: "stage", file: "one.txt" })).json()).toMatchObject({ result: { ok: true } })
+      const preview = await (await t.app.request(`${base}/diff?scope=staged`)).json() as RepoDiff
+      expect(preview.diff).toContain("only this")
+      expect(preview.untracked).toEqual([])
+      expect(await (await post("commit", { message: "One", scope: "staged" })).json()).toMatchObject({ ok: true })
+      expect(git(t.repo, "status", "--porcelain").trim()).toBe("?? two.txt")
     } finally {
       t.cleanup()
     }

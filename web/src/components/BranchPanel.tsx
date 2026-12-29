@@ -9,11 +9,12 @@ interface BranchPanelProps {
   detail: Pick<RepoDetail, "branches" | "remoteBranches">
   busy: boolean
   onSwitch: (name: string) => void
+  onMerge?: (name: string) => void
   onCreate: () => void
   onPrune: () => void
 }
 
-export function BranchPanel({ repo, detail, busy, onSwitch, onCreate, onPrune }: BranchPanelProps) {
+export function BranchPanel({ repo, detail, busy, onSwitch, onMerge, onCreate, onPrune }: BranchPanelProps) {
   const t = useT()
   const [search, setSearch] = useState("")
   const query = search.trim().toLowerCase()
@@ -61,6 +62,12 @@ export function BranchPanel({ repo, detail, busy, onSwitch, onCreate, onPrune }:
                   <li key={name} aria-current={current || undefined}>
                     <bdi dir="ltr">{name}</bdi>
                     {local && merged.has(name) && <span className="rr-branch-merged">{t("detail.branchMerged")}</span>}
+                    {local && !current && !merged.has(name) && repo.branch && onMerge && (
+                      <button type="button" disabled={busy || dirty} title={t(dirty ? "merge.blocked" : "merge.title")}
+                        aria-label={`${t("merge.action")} · ${name} → ${repo.branch}`} onClick={() => onMerge(name)}>
+                        {t("merge.action")}
+                      </button>
+                    )}
                     {current ? (
                       <strong>{t("git.current")}</strong>
                     ) : (

@@ -824,7 +824,7 @@ const ACTION_TIMEOUT_MS = 120_000
 const AUTO_PULL_ENV = { GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" }
 const AUTO_FETCH_TIMEOUT_MS = 15_000
 
-async function readAutoPullStatus(path: string, gitDir: string): Promise<ParsedStatus | null> {
+export async function readAutoPullStatus(path: string, gitDir: string): Promise<ParsedStatus | null> {
   // Git uses the rebase state directories. REBASE_HEAD can outlive a finished rebase.
   const operations = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "BISECT_START"]
   const active = await Promise.all(operations.map(async (name) => {
@@ -943,7 +943,13 @@ export async function recentCommitDiff(path: string, hash: string): Promise<stri
   return formatDiffPreview(result)
 }
 
-export async function getRepoDiff(path: string): Promise<RepoDiff> {
+export async function getRepoDiff(path: string, staged = false): Promise<RepoDiff> {
+  if (staged) {
+    const result = await runGitWithOptions(path, [
+      ...QUOTE_PATH_OFF, "--no-optional-locks", "diff", ...NO_COLOR, "--no-ext-diff", "--no-textconv", "--cached", "--",
+    ], { maxOutputChars: DIFF_MAX_CHARS })
+    return { diff: formatDiffPreview(result), untracked: [] }
+  }
   const diffAgainst = (base: string) =>
     runGitWithOptions(path, [...QUOTE_PATH_OFF, "--no-optional-locks", "diff", ...NO_COLOR, base, "--"], { maxOutputChars: DIFF_MAX_CHARS })
   const result = await diffAgainst("HEAD").catch(async (err: unknown) => {
@@ -963,9 +969,18 @@ export async function getRepoDiff(path: string): Promise<RepoDiff> {
 
 const COMMIT_TIMEOUT_MS = 120_000
 
-export async function commitRepo(path: string, message: string, push: boolean): Promise<CommitResult> {
+export async function commitRepo(
+  path: string, message: string, push: boolean,
+  options?: { scope: "staged" | "all"; branch: string | null; head: string | null },
+): Promise<CommitResult> {
   try {
-    await runGit(path, ["add", "-A"], COMMIT_TIMEOUT_MS)
+    const { readIndex } = await import("./index-actions")
+    const state = await readIndex(path)
+    if (state.conflicted.length || (state.merging && options?.scope !== "staged") ||
+        (options && (state.branch !== options.branch || state.head !== options.head))) {
+      return { ok: false, code: "commitError", message: "index.stale", detail: "index.stale" }
+    }
+    if (!options || options.scope === "all") await runGit(path, ["add", "-A"], COMMIT_TIMEOUT_MS)
     await runGit(path, ["commit", "-m", message], COMMIT_TIMEOUT_MS)
   } catch (err) {
     const detail = gitErrMessage(err)
