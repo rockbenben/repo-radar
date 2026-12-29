@@ -1,4 +1,4 @@
-.rr-index-conflict .rr-index-file .ant-btn+.ant-btn{margin-inline-start:0}
+.rr-index-conflict .rr-index-head .ant-btn+.ant-btn,.rr-index-conflict .rr-index-file .ant-btn+.ant-btn{margin-inline-start:0}
 .rr-three .ant-modal-header{margin-bottom:12px}
 .rr-three-title,.rr-three-tools,.rr-three-bar,.rr-three-bar>div,.rr-three-source>div{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .rr-three-title bdi{font:13px var(--mono);color:var(--dim);overflow-wrap:anywhere}
@@ -48,3 +48,45 @@
 .rr-three-preview mark{color:var(--hi);background:var(--accent-soft2)}
 .rr-three-source mark{display:block;color:var(--hi);background:color-mix(in srgb,var(--source) 12%,transparent);margin-inline:-14px;padding-inline:14px;box-shadow:inset 3px 0 var(--source);min-height:1.65em}
 @media(max-width:760px){.rr-three-source mark{margin-inline:-10px;padding-inline:10px}}
+.rr-conflict-layout{display:grid;grid-template-columns:minmax(210px,22%) minmax(0,1fr);gap:18px;align-items:start}
+.rr-conflict-nav{display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);min-width:0}
+.rr-conflict-nav-head,.rr-plan-line{display:flex;align-items:center;flex-wrap:wrap;gap:8px;justify-content:space-between;font-size:13px;color:var(--hi)}
+.rr-conflict-names{overflow:auto;max-height:clamp(140px,48dvh,650px);display:grid;gap:4px}
+.rr-conflict-names>div{display:flex;align-items:center;padding-inline-start:9px;gap:9px;border-radius:7px;border:1px solid transparent}
+.rr-conflict-names>div:hover{background:var(--panel)}
+.rr-conflict-names>div.current{background:var(--accent-soft);border-color:rgba(var(--sig-rgb),.4)}
+.rr-conflict-names button{background:none;text-align:start;flex:1;min-width:0;cursor:pointer;color:var(--hi);border:0;font:12px/1.55 var(--mono);padding:10px 6px 10px 0;overflow-wrap:anywhere}
+.rr-conflict-names button:focus-visible{outline:2px solid var(--sig);outline-offset:-2px}
+.rr-conflict-names .current button{color:var(--sig);font-weight:650}
+.rr-conflict-names small{display:block;font:12px var(--sans);color:var(--dim);margin-top:4px}
+.rr-versions h3{font-size:16px;margin:0;color:var(--hi)}
+.rr-version-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.rr-version-grid .rr-three-source{display:flex;flex-direction:column}
+.rr-version-grid .removed{--source:var(--chip-c-fg)}
+.rr-version-grid section{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:16px 0;min-height:160px;color:var(--dim);font-size:12px}
+.rr-version-grid section strong{color:var(--chip-c-fg);font-size:15px}
+.rr-version-grid .ant-btn{margin:0 12px 12px;height:auto;white-space:normal;padding:6px}
+.rr-version-grid .picked .ant-btn{color:var(--source);border-color:var(--source);background:var(--panel)}
+.rr-blob{font:600 19px/1.1 var(--mono);letter-spacing:3px;padding:10px 9px 10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--source)}
+.rr-conflict-batch .rr-three-picks{margin:0;border:0;padding:0;min-width:0;grid-template-columns:repeat(auto-fit,minmax(125px,1fr))}
+.rr-plan-line bdi{flex:1 1 155px;font:12px var(--mono);overflow-wrap:anywhere}
+.rr-plan-line strong{font-size:12px;color:var(--sig)}
+.rr-plan-line .failed,.rr-conflict-names .failed{color:var(--chip-c-fg)}
+@media(max-width:970px){
+  .rr-conflict-layout{grid-template-columns:minmax(0,1fr);gap:12px}
+  .rr-conflict-nav{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;padding:8px}
+  .rr-conflict-names{grid-column:1/-1;grid-row:2;max-height:122px}
+  .rr-conflict-names button{padding:6px 0}
+}
+@media(max-width:600px){
+  .rr-version-grid{grid-template-columns:minmax(0,1fr);gap:8px}
+  .rr-version-grid section{min-height:50px;padding:10px 0}
+  .rr-conflict-nav-head{font-size:12px}
+  .rr-blob{display:none}
+}
+@media(min-width:971px){
+  .rr-multi .ant-modal-body{min-height:min(calc(100dvh - 205px),clamp(520px,calc(44dvh + 188px),850px))}
+  .rr-conflict-nav{position:sticky;top:0}
+}
+.rr-conflict-pane{min-width:0}
+.rr-conflict-batch .rr-plan-line strong{overflow-wrap:anywhere}

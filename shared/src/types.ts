@@ -151,6 +151,21 @@ export interface StashEntry {
   deletions: number
 }
 
+export interface ConflictVersion {
+  oid: string
+  size: number
+  text?: string
+}
+
+export interface SideConflict {
+  file: string
+  revision: string
+  kind: "binary" | "delete"
+  ours: ConflictVersion | null
+  theirs: ConflictVersion | null
+  base: ConflictVersion | null
+}
+
 export interface ConflictFile {
   file: string
   base: string

@@ -11,7 +11,7 @@ export function IndexPanel({ index, busy, pending, onChange, onEditor, onResolve
   pending: { action: IndexAction; file: string } | null
   onChange: (action: IndexAction, file: string) => void
   onEditor: () => void
-  onResolve: (file: string) => void
+  onResolve: (file: string, selectAll?: boolean) => void
 }) {
   const t = useT()
   const rows = (files: string[], action: IndexAction, untracked = false) => files.map(file => {
@@ -38,6 +38,8 @@ export function IndexPanel({ index, busy, pending, onChange, onEditor, onResolve
         <div className="rr-index-group rr-index-conflict">
           <div className="rr-index-head">
             <strong>{t("index.conflicts")} · {index.conflicted.length} {index.merging && ` · ${t("merge.conflict")}`}</strong>
+            {index.conflicted.length > 1 && <Button size="small" disabled={busy}
+              onClick={() => onResolve(index.conflicted[0], true)}>{t("conflict.batch")}</Button>}
             <Button size="small" onClick={onEditor}>{t("card.editor")} ↗</Button>
           </div>
           <p>{t("index.conflictHint")}</p>

@@ -76,7 +76,7 @@ export function DetailPanel({
   const [diffOpen, setDiffOpen] = useState(false)
   const { result: indexResult, retry: refreshIndex } = usePanelData<IndexState>(`/api/repos/${repo.id}/index`)
   const index = indexResult.status === "ready" && indexResult.data?.conflicted ? indexResult.data : null
-  const [conflictFile, setConflictFile] = useState<string | null>(null)
+  const [conflictFile, setConflictFile] = useState<{ file: string; files: string[]; selectAll?: boolean } | null>(null)
   const [indexWrite, setIndexWrite] = useState<{ action: IndexAction; file: string } | null>(null)
   const [mergeBusy, setMergeBusy] = useState(false)
   const [scope, setScope] = useState<"staged" | "all" | null>(null)
@@ -646,7 +646,7 @@ export function DetailPanel({
             {indexResult.status === "error" && <StatePanel compact kind="error" title={t("detail.readFail", { err: indexResult.error })} />}
             {merging && !conflicts && <div role="status" className="rr-merge-status">{t("merge.pending")}</div>}
             {index && <IndexPanel index={index} busy={writing} pending={indexWrite} onChange={updateIndex}
-              onResolve={setConflictFile} onEditor={() => onOpen(repo.id, "editor")} />}
+              onResolve={(file, selectAll) => setConflictFile({ file, files: index.conflicted, selectAll })} onEditor={() => onOpen(repo.id, "editor")} />}
             {!conflicts && <div className="rr-commit-scope">
               <Segmented<"staged" | "all"> aria-label={t("index.scope")} disabled={writing || merging || !index}
                 options={[{ value: "staged", label: t("index.stagedOnly") }, { value: "all", label: t("index.all") }]}
@@ -876,11 +876,10 @@ export function DetailPanel({
       </div>
 
       {conflictFile && (
-        <ConflictEditor key={conflictFile} repoId={repo.id} file={conflictFile}
+        <ConflictEditor repoId={repo.id} {...conflictFile}
           onClose={() => setConflictFile(null)} onExternal={() => onOpen(repo.id, "editor")}
-          onSaved={() => {
-            onLog(true, `${repo.name} · ${conflictFile} · ${t("conflict.saved")}`)
-            setConflictFile(null)
+          onSaved={names => {
+            for (const name of names) onLog(true, `${repo.name} · ${name} · ${t("conflict.saved")}`)
             setScope("staged")
             closeDiff()
             void refreshIndex()
