@@ -61,8 +61,9 @@ export function LogView({ log, onClear }: { log: LogEntry[]; onClear: () => void
             </StatePanel>
           ) : (
             <div className="rr-actlist">
-              {shown.map((entry) => (
-                <div className="r" key={entry.t}>
+              {shown.map((entry, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: batch actions can log multiple entries within the same millisecond
+                <div className="r" key={`${entry.t}-${i}`}>
                   <span className={entry.ok ? "success" : "failure"}>
                     <span aria-hidden="true">{entry.ok ? "✓" : "×"}</span>
                     {entry.ok ? t("log.success") : t("log.failure")}

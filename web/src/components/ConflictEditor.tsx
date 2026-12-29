@@ -64,6 +64,7 @@ export function ConflictEditor({ file, files = [file], selectAll, repoId, onClos
   const [entries, setEntries] = useState(new Map<string, Entry>())
   const [selected, setSelected] = useState<string[]>(selectAll ? files : [])
   const reading = useRef<AbortController | null>(null)
+  useEffect(() => () => reading.current?.abort(), [])
   const [batch, setBatch] = useState(false)
   const [selection, setSelection] = useState<Selection>()
   const [operation, setOperation] = useState<Operation | null>(null)

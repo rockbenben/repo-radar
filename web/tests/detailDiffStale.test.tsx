@@ -636,3 +636,60 @@ it.each([
   expect(log).toHaveBeenCalledWith(false, expect.stringContaining(warning))
   expect(screen.queryByDisplayValue("Update")).toBeNull()
 })
+
+it("合并预览失败时禁用合并按钮，避免绕过 tip 校验", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/index")) return Response.json(emptyIndex)
+    if (url.includes("/merge-preview?")) return new Response("blocked", { status: 409 })
+    return Response.json({ branches: ["main", "feature"], remoteBranches: [], recentCommits: [], stashes: [], days: [] })
+  }))
+  render(panel(stub(dirty(0))))
+  const toggle = screen.getByRole("button", { name: /切换分支/ })
+  await waitFor(() => expect(toggle.hasAttribute("disabled")).toBe(false))
+  fireEvent.click(toggle)
+  fireEvent.click(await screen.findByRole("button", { name: "合并 · feature → main" }))
+  await screen.findByRole("button", { name: /重\s*试/ })
+  expect(screen.getByRole("button", { name: /^合\s*并$/ }).hasAttribute("disabled")).toBe(true)
+})
+
+it("提交返回非 2xx 错误对象时展示真实错误而非 undefined", async () => {
+  const log = vi.fn()
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/index")) return Response.json({ ...emptyIndex, staged: ["a.ts"] })
+    if (init?.method === "POST" && url.endsWith("/commit")) {
+      return Response.json({ error: "worktree moved" }, { status: 409 })
+    }
+    return Response.json({ branches: [], remoteBranches: [], recentCommits: [], stashes: [], days: [] })
+  }))
+  render(panel(stub({ ...dirty(0), staged: 1 }), log))
+  await screen.findByRole("button", { name: "取消暂存 · a.ts" })
+  const input = screen.getByLabelText(/提交信息/)
+  fireEvent.change(input, { target: { value: "Update" } })
+  fireEvent.keyDown(input, { key: "Enter", ctrlKey: true })
+  await waitFor(() => expect(log).toHaveBeenCalledWith(false, expect.stringContaining("worktree moved")))
+  expect(log).not.toHaveBeenCalledWith(false, expect.stringContaining("undefined"))
+})
+
+it("清理已合并分支后重新拉取 detail，移除已删分支", async () => {
+  let pruned = false
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/index")) return Response.json(emptyIndex)
+    if (init?.method === "POST" && url.endsWith("/prune-branches")) {
+      pruned = true
+      return Response.json({ results: [{ name: "old-feat", ok: true, message: "已删除" }] })
+    }
+    return Response.json({
+      branches: pruned ? ["main"] : ["main", "old-feat"],
+      remoteBranches: [], recentCommits: [], stashes: [], days: [],
+    })
+  }))
+  render(panel({ ...stub(dirty(0)), mergedBranches: ["old-feat"] }))
+  const toggle = screen.getByRole("button", { name: /切换分支/ })
+  await waitFor(() => expect(toggle.hasAttribute("disabled")).toBe(false))
+  fireEvent.click(toggle)
+  await screen.findByText("old-feat")
+  fireEvent.click(screen.getByRole("button", { name: /清理已合并分支（1）/ }))
+  const confirm = (await screen.findAllByRole("button", { name: /清理已合并分支（1）/ })).at(-1)!
+  fireEvent.click(confirm)
+  await waitFor(() => expect(screen.queryByRole("button", { name: /切换 · old-feat/ })).toBeNull())
+})

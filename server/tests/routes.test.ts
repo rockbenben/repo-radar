@@ -1358,4 +1358,46 @@ describe("api", () => {
     expect(scaffoldOrder).toEqual(["new:start", "new:end", "new:start", "new:end"])
     t.cleanup()
   })
+
+  it("POST /api/repos/:id/commit rejects null body and partial branch/head guards with 400", async () => {
+    const repo = makeRepo({ dirty: true })
+    const config = { ...structuredClone(DEFAULT_CONFIG), manualRepos: [repo] }
+    const store = new RepoStore(() => config)
+    await store.refreshAll()
+    const id = store.list()[0].id
+    const app = createApi(store, join(repo, ".git", "test.json"))
+    const before = git(repo, "rev-parse", "HEAD").trim()
+    const nullRes = await app.request(`/api/repos/${id}/commit`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "null",
+    })
+    expect(nullRes.status).toBe(400)
+    const partialRes = await app.request(`/api/repos/${id}/commit`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "guarded", branch: "other", head: "0".repeat(40) }),
+    })
+    expect(partialRes.status).toBe(400)
+    expect(git(repo, "rev-parse", "HEAD").trim()).toBe(before)
+  })
+
+  it("POST /api/repos/:id/remote reports remote.complex for remotes defined via include", async () => {
+    const repo = makeRepo()
+    const inc = join(repo, ".git", "extra.gitconfig")
+    writeFileSync(inc, '[remote "origin"]\n\turl = https://github.com/example/demo.git\n')
+    git(repo, "config", "include.path", inc.replace(/\\/g, "/"))
+    const config = { ...structuredClone(DEFAULT_CONFIG), manualRepos: [repo] }
+    const store = new RepoStore(() => config)
+    await store.refreshAll()
+    const id = store.list()[0].id
+    const app = createApi(store, join(repo, ".git", "test.json"))
+    const res = await app.request(`/api/repos/${id}/remote`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "edit", name: "origin", expectedUrl: "https://github.com/example/demo.git", url: "https://github.com/example/next.git" }),
+    })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ result: { ok: false, message: "remote.complex" } })
+  })
 })

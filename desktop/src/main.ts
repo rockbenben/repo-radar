@@ -237,8 +237,11 @@ function bootstrap(): void {
       isQuitting: () => quitting,
       hideOnClose,
     })
-    mainWindow.webContents.on("did-start-navigation", (details) => {
-      if (details.isMainFrame && !details.isSameDocument) trayReady = false
+    mainWindow.webContents.on("did-navigate", () => {
+      trayReady = false
+    })
+    mainWindow.webContents.on("render-process-gone", () => {
+      trayReady = false
     })
   }
 
@@ -310,7 +313,7 @@ function bootstrap(): void {
   // 面板关着时渲染进程根本不在，只有主进程能发出这条通知，而主进程读不到 localStorage
   backend.onInboxChanged((changes) => {
     // 面板正开着且聚焦：用户已经在盯着看板看，再弹一条重复信息只是打扰，不弹
-    if (mainWindow?.isVisible() && mainWindow.isFocused()) return
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused()) return
     // 退出收尾进行中：这时弹通知没有意义（面板可能已经在关闭路径上），也别再弹
     if (quitting) return
     let enabled = false
@@ -474,7 +477,7 @@ function bootstrap(): void {
       if (wantUpdateCheck && !manualUpdates) {
         updateTimer = setTimeout(() => {
           updateTimer = null
-          void checkForUpdates({ getWindow: () => mainWindow }, false)
+          void checkForUpdates({ getWindow: () => mainWindow }, false, uiLocale)
         }, 5000)
       }
       if (!startsHidden(process.argv, app.getLoginItemSettings().wasOpenedAtLogin)) void showWindow()

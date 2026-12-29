@@ -43,10 +43,10 @@ export async function changeRemote(path: string, change: RemoteChange) {
       // remote -v hides additional fetch URLs and an explicit pushurl equal to the fetch URL.
       const pattern = `^remote\\.${name.replaceAll(".", "\\.")}\\.(url|pushurl)$`
       const [local, effective] = await Promise.all([
-        runGit(path, ["config", "--local", "-z", "--get-all", `remote.${name}.url`]),
+        runGit(path, ["config", "--local", "-z", "--get-all", `remote.${name}.url`]).catch(() => null),
         runGit(path, ["config", "-z", "--get-regexp", pattern]),
       ])
-      if (local.stdout !== `${change.expectedUrl}\0` || effective.stdout !== `remote.${name}.url\n${local.stdout}`) {
+      if (!local || local.stdout !== `${change.expectedUrl}\0` || effective.stdout !== `remote.${name}.url\n${local.stdout}`) {
         return { ok: false, message: "remote.complex" }
       }
       if (action === "edit") await runGit(path, ["remote", "set-url", "--", name, change.url])

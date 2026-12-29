@@ -1,5 +1,5 @@
 import { Button } from "antd"
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { githubInboxUrl } from "../../../shared/src/github"
 import { useT } from "../i18n"
 import { errText } from "../lib/errText"
@@ -11,18 +11,24 @@ export function GithubPanel({ repo, slug }: { repo: RepoStatus; slug: string }) 
   const [data, setData] = useState<GithubStatus | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
+  const controller = useRef<AbortController | null>(null)
+  useEffect(() => () => controller.current?.abort(), [])
   const load = async () => {
+    controller.current?.abort()
+    const current = new AbortController()
+    controller.current = current
     setLoading(true)
     setError("")
     try {
-      const response = await fetch(`/api/repos/${repo.id}/github`)
+      const response = await fetch(`/api/repos/${repo.id}/github`, { signal: current.signal })
       const status: GithubStatus = await response.json()
+      if (current.signal.aborted) return
       if (response.ok && status.ok) setData(status)
       else setError(status.error || "ghQueryFailed")
     } catch {
-      setError("ghQueryFailed")
+      if (!current.signal.aborted) setError("ghQueryFailed")
     } finally {
-      setLoading(false)
+      if (!current.signal.aborted) setLoading(false)
     }
   }
   const actionLabel = error ? t("common.retry") : data ? t("github.refresh") : t("detail.queryGithub")

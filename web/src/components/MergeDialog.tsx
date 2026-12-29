@@ -26,7 +26,7 @@ export function MergeDialog({ repoId, repoTarget, request, busy, onCancel, onMer
     <Modal open centered rootClassName="rr-dialog" width={review ? "min(920px, 96vw)" : 520}
       title={t("merge.title")} closable={busy ? false : { "aria-label": t("common.close") }}
       okText={t(committing ? "merge.auto" : "merge.action")} cancelText={t("modal.cancel")}
-      confirmLoading={busy} okButtonProps={{ disabled: busy || result.status === "loading" }}
+      confirmLoading={busy} okButtonProps={{ disabled: busy || result.status !== "ready" }}
       cancelButtonProps={{ disabled: busy }} onCancel={() => { if (!busy) onCancel() }}
       onOk={() => onMerge({ tip: preview?.tip, tree: committing ? review.tree : undefined })}>
       <div className="rr-form">

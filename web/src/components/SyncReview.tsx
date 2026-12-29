@@ -1,5 +1,5 @@
 import { Button, Modal } from "antd"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useT } from "../i18n"
 import type { FetchPreview, PullPreview, PushPreview, RepoStatus } from "../types"
 import { StatePanel } from "./StatePanel"
@@ -7,6 +7,7 @@ import "./SyncReview.css"
 
 type Confirmation = { repoId: string; revision: string }
 type Review = {
+  id: number
   action: "fetch" | "pull" | "push"
   repos: RepoStatus[]
   finish: (confirmations: Confirmation[]) => void
@@ -14,17 +15,24 @@ type Review = {
 
 export function useSyncReview(repos: RepoStatus[]) {
   const [review, setReview] = useState<Review | null>(null)
+  const active = useRef<Review | null>(null)
+  const nextId = useRef(0)
   async function confirmSync(action: Review["action"], ids: string[]) {
+    if (active.current) return null
     const selected = new Set(ids)
     const confirmed = await new Promise<Confirmation[]>(resolve => {
-      setReview({
+      const current: Review = {
+        id: ++nextId.current,
         action,
         repos: repos.filter(repo => selected.has(repo.id)),
         finish: confirmations => {
-          setReview(null)
+          if (active.current === current) active.current = null
+          setReview(prev => prev === current ? null : prev)
           resolve(confirmations)
         },
-      })
+      }
+      active.current = current
+      setReview(current)
     })
     if (!confirmed.length) return null
     return {
@@ -32,7 +40,7 @@ export function useSyncReview(repos: RepoStatus[]) {
       body: action === "fetch" ? { fetches: confirmed } : action === "push" ? { pushes: confirmed } : { pulls: confirmed },
     }
   }
-  return [confirmSync, review && <SyncReview {...review} />] as const
+  return [confirmSync, review && <SyncReview key={review.id} {...review} />] as const
 }
 
 type Preview = FetchPreview | PushPreview | PullPreview

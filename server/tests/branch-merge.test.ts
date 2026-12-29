@@ -125,3 +125,15 @@ it("honors a merge hook veto without committing or discarding the pending merge"
   expect(git(repo, "rev-parse", "MERGE_HEAD").trim()).toBe(preview?.tip)
   expect(git(repo, "write-tree").trim()).toBe(preview?.tree)
 })
+
+it("does not run pre-commit during auto-merge when no pre-merge-commit hook exists", async () => {
+  const { repo, head, request } = diverged()
+  const preview = await previewMerge(repo, request)
+  const hooks = join(repo, ".git", "hooks")
+  git(repo, "config", "core.hooksPath", ".git/hooks")
+  writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
+  expect(await mergeBranch(repo, { ...request, ...preview })).toEqual({ ok: true, message: "merge.committed" })
+  expect(git(repo, "rev-parse", "HEAD^{tree}").trim()).toBe(preview?.tree)
+  expect(git(repo, "show", "-s", "--format=%P").trim()).toBe(`${request.head} ${preview?.tip}`)
+  expect(head()).not.toBe(request.head)
+})

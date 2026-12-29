@@ -55,7 +55,7 @@ export async function commitSnapshot(
   await mkdir(proxy)
   for (const name of hooks) {
     const check = name === "reference-transaction" ? guard : ""
-    const originalName = mode === "autoMerge" && name === "pre-commit" && active.includes("pre-merge-commit") ? "pre-merge-commit" : name
+    const originalName = mode === "autoMerge" && name === "pre-commit" ? "pre-merge-commit" : name
     const forward = active.includes(originalName) ? `exec "$RR_HOOKS/${originalName}" "$@"\n` : "exit 0\n"
     if (check || active.includes(originalName)) await writeFile(join(proxy, name), header + check + forward, { mode: 0o755 })
   }

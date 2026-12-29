@@ -13,8 +13,7 @@ export async function fetchConfig(path: string, remoteName?: string) {
   const marker = readWorktreeMarker(path)
   if (!marker) return null
   const ref = await runGit(path, ["symbolic-ref", "--quiet", "HEAD"]).then(r => r.stdout.trim()).catch(() => "")
-  if (!ref.startsWith(heads)) return null
-  const branch = ref.slice(heads.length)
+  const branch = ref.startsWith(heads) ? ref.slice(heads.length) : null
   const config = await runGit(path, ["config", "--null", "--get-regexp",
     "^(branch\\..*\\.(remote|merge)|remote\\..*\\.(url|fetch|mirror))$"]).catch(() => null)
   if (!config) return null
@@ -26,8 +25,8 @@ export async function fetchConfig(path: string, remoteName?: string) {
     values.set(name, [...(values.get(name) ?? []), i < 0 ? "true" : record.slice(i + 1)])
   }
   const names = [...values.keys()].filter(k => k.startsWith("remote.") && k.endsWith(".url")).map(k => k.slice(7, -4))
-  const remote = remoteName ?? values.get(`branch.${branch}.remote`)?.at(-1) ?? (names.length === 1 ? names[0] : "origin")
-  const merges = values.get(`branch.${branch}.merge`) ?? []
+  const remote = remoteName ?? (branch ? values.get(`branch.${branch}.remote`)?.at(-1) : undefined) ?? (names.length === 1 ? names[0] : "origin")
+  const merges = branch ? (values.get(`branch.${branch}.merge`) ?? []) : []
   const specs = values.get(`remote.${remote}.fetch`)
   const urls = values.get(`remote.${remote}.url`)
   const mirror = values.get(`remote.${remote}.mirror`)?.at(-1)
@@ -40,11 +39,11 @@ export async function fetchConfig(path: string, remoteName?: string) {
   const upstream = merges.length === 1 && merges[0].startsWith(heads) ? map(merges[0]) : []
   const source = upstream.length === 1 ? merges[0] : null
   const key = hash([await realpath(path), marker, branch, remote, merges, specs, urls, url])
-  return { branch, remote, map, source, tracking: source ? upstream[0].slice(remotes.length) : null, rawUrl: urls[0], url, key }
+  return { branch, remote, map, source, tracking: source ? upstream[0].tracking.slice(remotes.length) : null, rawUrl: urls[0], url, key }
 }
 
 type Config = NonNullable<Awaited<ReturnType<typeof fetchConfig>>>
-type Ref = { source: string; tracking: string; head: string; old: string }
+type Ref = { source: string; tracking: string; head: string; old: string; force: boolean }
 
 function match(pattern: string, ref: string) {
   const [prefix, suffix] = pattern.split("*")
@@ -55,22 +54,23 @@ function match(pattern: string, ref: string) {
 
 function mappings(specs: string[]) {
   const excluded: string[] = []
-  const positive: { from: string; to: string }[] = []
+  const positive: { from: string; to: string; force: boolean }[] = []
   for (const spec of specs) {
     if (/^\^refs\/heads\/[^:]+$/.test(spec) && spec.split("*").length <= 2) {
       excluded.push(spec.slice(1))
       continue
     }
-    const [from, to, extra] = spec.replace(/^\+/, "").split(":")
+    const force = spec.startsWith("+")
+    const [from, to, extra] = (force ? spec.slice(1) : spec).split(":")
     if (!from.startsWith(heads) || !to?.startsWith(remotes) || extra !== undefined ||
       from.split("*").length > 2 || from.split("*").length !== to.split("*").length) return null
-    positive.push({ from, to })
+    positive.push({ from, to, force })
   }
   return (ref: string) => {
     if (excluded.some(pattern => match(pattern, ref) !== null)) return []
-    return positive.flatMap(({ from, to }) => {
+    return positive.flatMap(({ from, to, force }) => {
       const part = match(from, ref)
-      return part === null ? [] : [to.replace("*", () => part)]
+      return part === null ? [] : [{ tracking: to.replace("*", () => part), force }]
     })
   }
 }
@@ -104,10 +104,10 @@ async function checkRefs(path: string, config: Config, upstreamOnly: boolean) {
     const [head, name] = line.split("\t")
     if (!name?.startsWith(heads) || (source && name !== source)) continue
     if (!/^[a-f0-9]{40}([a-f0-9]{24})?$/.test(head)) return null
-    for (const tracking of config.map(name)) {
+    for (const { tracking, force } of config.map(name)) {
       if (seen.has(tracking) || old.get(tracking) === "" || tracking.endsWith("/HEAD") || /[\s\0]/.test(tracking)) return null
       seen.add(tracking)
-      refs.push({ source: name.slice(heads.length), tracking: tracking.slice(remotes.length), head, old: old.get(tracking) ?? "0".repeat(head.length) })
+      refs.push({ source: name.slice(heads.length), tracking: tracking.slice(remotes.length), head, old: old.get(tracking) ?? "0".repeat(head.length), force })
     }
   }
   return refs.length ? refs.sort((a, b) => a.tracking < b.tracking ? -1 : 1) : null
@@ -115,7 +115,7 @@ async function checkRefs(path: string, config: Config, upstreamOnly: boolean) {
 
 export async function previewFetch(path: string, repoId: string): Promise<FetchPreview> {
   const config = await fetchConfig(path)
-  const refs = config && await checkRefs(path, config, false)
+  const refs = config && await checkRefs(path, config, false).catch(() => null)
   if (!config || !refs) return { repoId, error: "fetchUnavailable" }
   return {
     repoId, remote: config.remote, revision: `${config.key}.${hash(refs)}`,
@@ -134,6 +134,13 @@ async function download(path: string, config: Config, refs: Ref[], timeout: numb
     "--refmap=", "--stdin", "--", alias,
   ], `${ids.join("\n")}\n`, timeout, env)
   if ((await fetchConfig(path))?.key !== config.key) return false
+  for (const ref of updates) {
+    if (!ref.force && !/^0+$/.test(ref.old)) {
+      const fastForward = await runGit(path, ["merge-base", "--is-ancestor", ref.old, ref.head], timeout, quiet)
+        .then(() => true, () => false)
+      if (!fastForward) throw new Error(`git fetch: non-fast-forward update rejected for ${ref.tracking}`)
+    }
+  }
   const commands = refs.map(ref => ref.head === ref.old
     ? `verify ${remotes}${ref.tracking} ${ref.old}\n`
     : `update ${remotes}${ref.tracking} ${ref.head} ${ref.old}\n`)
@@ -150,16 +157,12 @@ async function download(path: string, config: Config, refs: Ref[], timeout: numb
 
 export async function runReviewedFetch(path: string, revision: string, timeout: number) {
   const changed = { ok: false, message: "fetchChanged" }
-  try {
-    const config = await fetchConfig(path)
-    if (!config || !revision.startsWith(`${config.key}.`)) return changed
-    const refs = await checkRefs(path, config, false)
-    if (!refs || revision !== `${config.key}.${hash(refs)}`) return changed
-    if (!await download(path, config, refs, timeout)) return changed
-    return { ok: true, message: "" }
-  } catch {
-    return { ok: false, message: "fetchUnavailable" }
-  }
+  const config = await fetchConfig(path)
+  if (!config || !revision.startsWith(`${config.key}.`)) return changed
+  const refs = await checkRefs(path, config, false)
+  if (!refs || revision !== `${config.key}.${hash(refs)}`) return changed
+  if (!await download(path, config, refs, timeout)) return changed
+  return { ok: true, message: "" }
 }
 
 export function checkUpstream(path: string, config: Config) {

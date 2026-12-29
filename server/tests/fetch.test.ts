@@ -148,3 +148,48 @@ it("returns unavailable previews instead of throwing when a repo has no remotes"
   expect(await previewFetch(empty, "test")).toEqual({ repoId: "test", error: "fetchUnavailable" })
   expect(await gitOps.previewPull(empty, "test")).toEqual({ repoId: "test", error: "pullUnavailable" })
 })
+
+it("fetches reviewed mappings when HEAD is detached", async () => {
+  const { path, bare } = setup()
+  git(path, "checkout", "--detach", "HEAD")
+  const preview = await previewFetch(path, "test")
+  if ("error" in preview) throw new Error(preview.error)
+  expect(await gitOps.runRepoAction(path, "fetch", preview.revision)).toMatchObject({ ok: true })
+  expect(git(path, "rev-parse", "origin/main")).toBe(git(bare, "rev-parse", "main"))
+})
+
+it("rejects a non-fast-forward update for a non-forced fetch refspec", async () => {
+  const { path, bare } = setup()
+  git(path, "config", "--replace-all", "remote.origin.fetch", "refs/heads/*:refs/remotes/origin/*")
+  const first = await previewFetch(path, "test")
+  if ("error" in first) throw new Error(first.error)
+  expect(await gitOps.runRepoAction(path, "fetch", first.revision)).toMatchObject({ ok: true })
+  const oldTip = git(path, "rev-parse", "origin/main").trim()
+  git(bare, "update-ref", "refs/heads/main", "main~1")
+  const second = await previewFetch(path, "test")
+  if ("error" in second) throw new Error(second.error)
+  const result = await gitOps.runRepoAction(path, "fetch", second.revision)
+  expect(result.ok).toBe(false)
+  expect(result.message).toMatch(/non-fast-forward/i)
+  expect(git(path, "rev-parse", "origin/main").trim()).toBe(oldTip)
+})
+
+it("returns fetchUnavailable for unreachable previews and reports git errors on fetch failure", async () => {
+  const { path, bare } = setup()
+  const preview = await previewFetch(path, "test")
+  if ("error" in preview) throw new Error(preview.error)
+  git(path, "remote", "set-url", "origin", bare + "-missing")
+  expect(await previewFetch(path, "test")).toEqual({ repoId: "test", error: "fetchUnavailable" })
+  const broken = await previewFetch(path, "test")
+  expect(broken).toEqual({ repoId: "test", error: "fetchUnavailable" })
+  const origRun = gitOps.runGitWithInput
+  const spy = vi.spyOn(gitOps, "runGitWithInput").mockRejectedValueOnce(new gitOps.GitError("git fetch failed", "fatal: could not read from remote repository"))
+  onTestFinished(() => spy.mockRestore())
+  git(path, "remote", "set-url", "origin", bare)
+  const fresh = await previewFetch(path, "test")
+  if ("error" in fresh) throw new Error(fresh.error)
+  const failed = await gitOps.runRepoAction(path, "fetch", fresh.revision)
+  expect(failed.ok).toBe(false)
+  expect(failed.message).toContain("could not read from remote repository")
+  void origRun
+})

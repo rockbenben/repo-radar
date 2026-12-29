@@ -884,7 +884,7 @@ export async function fastForwardUpstream(
 async function pullTarget(path: string) {
   const { fetchConfig } = await import("./fetch")
   const config = await fetchConfig(path)
-  if (!config?.source || !config.tracking) return null
+  if (!config?.branch || !config.source || !config.tracking) return null
   const refs = await runGit(path, [
     "for-each-ref", "--format=%(HEAD)%09%(refname)%09%(objectname)%09%(upstream)%09%(upstream:remotename)%09%(upstream:remoteref)", "refs/heads/",
   ])
@@ -952,7 +952,7 @@ export async function runRepoAction(path: string, action: RepoAction, revision?:
     } else {
       if (!revision) return { ok: false, message: "fetchUnavailable" }
       const { runReviewedFetch } = await import("./fetch")
-      return runReviewedFetch(path, revision, ACTION_TIMEOUT_MS)
+      return await runReviewedFetch(path, revision, ACTION_TIMEOUT_MS)
     }
     const lines = (`${r.stdout}\n${r.stderr}`).trim().split("\n")
     return { ok: true, message: lines[lines.length - 1] ?? "" }

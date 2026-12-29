@@ -182,8 +182,8 @@ export function DetailPanel({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ message: msg, push: pushToo, scope: stagedOnly ? "staged" : "all", branch: index.branch, head: index.head, revision: previewRevision ?? index.revision }),
       })
-      const data = (await r.json()) as CommitResult
-      if (data.ok) {
+      const data = (await r.json().catch(() => ({}))) as Partial<CommitResult> & { error?: string }
+      if (r.ok && data.ok) {
         const log = t("msg.commitLog", { name: repo.name, msg })
         if (data.code === "pushFailed") {
           const warning = data.detail === "push.changed" || data.detail === "push.unsafe"
@@ -206,7 +206,7 @@ export function DetailPanel({
           closeDiff()
           if (merging) setMergeError("index.stale")
         }
-        const reason = data.message === "index.stale" ? t("index.stale") : data.detail ?? data.message
+        const reason = data.message === "index.stale" ? t("index.stale") : data.detail ?? data.message ?? data.error ?? `HTTP ${r.status}`
         message.error(`${t("msg.commitFail")}: ${reason}`)
         onLog(false, t("msg.commitFailLog", { name: repo.name, msg: reason }))
       }
@@ -318,6 +318,7 @@ export function DetailPanel({
     } catch (err) {
       message.error(t("msg.pruneFail", { err: String(err) }))
     } finally {
+      await refreshDetail()
       setPruning(false)
     }
   }
@@ -431,7 +432,8 @@ export function DetailPanel({
     try {
       await runStashApplyPop(repo.id, s.sha, action, repo.name, { t, message, onLog })
     } finally {
-      await refreshDetail()
+      closeDiff()
+      await Promise.all([refreshDetail(), refreshIndex()])
       setStashBusy(null)
     }
   }
@@ -867,7 +869,7 @@ export function DetailPanel({
                     <div className="acts">
                       <StashActions
                         t={t}
-                        busy={stashBusy !== null}
+                        busy={writing}
                         loading={stashBusy === s.sha}
                         onDiff={() => viewStashDiff(s)}
                         onApply={() => stashAct(s, "apply")}

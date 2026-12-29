@@ -133,8 +133,20 @@ export async function changeIndex(path: string, body: Record<string, unknown>): 
     } else {
       if (action === "resolve") {
         if (!state.conflicted.includes(file)) return stale
-        await runGit(path, ["--literal-pathspecs", "-c", "core.whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab",
-          "diff", "--no-color", "--check", "--", file], undefined, { LC_ALL: "C" })
+        try {
+          await runGit(path, [
+            "--literal-pathspecs",
+            "-c", "core.whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab,-indent-with-non-tab,-tab-in-indent,-cr-at-eol",
+            "diff", "--no-color", "--check", "--", file,
+          ], undefined, { LC_ALL: "C" })
+        } catch (err) {
+          if (err instanceof GitError && err.stdout.includes("leftover conflict marker")) {
+            return { ok: false, message: "index.markers" }
+          }
+          if (!(err instanceof GitError && err.message.endsWith("exited with 2") && !/^(?:error|fatal):/im.test(err.stderr))) {
+            throw err
+          }
+        }
       } else if (action !== "stage" || (!state.unstaged.includes(file) && !state.untracked.includes(file))) {
         return stale
       }

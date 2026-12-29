@@ -231,3 +231,22 @@ it("rejects a different pending merge with the same resolved tree", async () => 
     .toMatchObject({ ok: false, message: "index.stale" })
   expect(git(path, "rev-parse", "HEAD").trim()).toBe(head)
 })
+
+it("resolves conflicts even when .gitattributes triggers whitespace warnings", async () => {
+  const path = makeRepo()
+  const file = "f0.txt"
+  writeFileSync(join(path, ".gitattributes"), "* whitespace=trailing-space\n")
+  git(path, "add", ".gitattributes")
+  git(path, "commit", "-m", "attrs")
+  git(path, "switch", "-qc", "other")
+  writeFileSync(join(path, file), "theirs\n")
+  git(path, "commit", "-am", "theirs")
+  git(path, "switch", "-q", "main")
+  writeFileSync(join(path, file), "ours\n")
+  git(path, "commit", "-am", "ours")
+  expect(() => git(path, "merge", "other")).toThrow()
+  writeFileSync(join(path, file), "resolved   \n")
+  const state = await readIndex(path)
+  expect(await changeIndex(path, { action: "resolve", file, branch: state.branch, head: state.head })).toEqual({ ok: true, message: "" })
+  expect((await readIndex(path)).conflicted).toEqual([])
+})

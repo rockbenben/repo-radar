@@ -87,7 +87,7 @@ export async function pushCommit(path: string, target: PushTarget | null, oid: s
     const mapped = beforeFetch.map(destination)
     const seen = new Set<string>()
     if (oldTips) {
-      for (const tracking of mapped) {
+      for (const { tracking } of mapped) {
         if (!tracking.startsWith("refs/remotes/") || seen.has(tracking) || oldTips.get(tracking) === "" ||
           tracking.endsWith("/HEAD") || /[\s\0]/.test(tracking)) {
           trackingRefs.length = 0

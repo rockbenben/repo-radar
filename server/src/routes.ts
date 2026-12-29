@@ -365,18 +365,14 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
   app.post("/api/repos/:id/commit", async (c) => {
     const repo = store.get(c.req.param("id"))
     if (!repo) return c.json({ error: "repo not found" }, 404)
-    let body: { message?: unknown; push?: unknown; scope?: unknown; branch?: unknown; head?: unknown; revision?: unknown }
-    try {
-      body = await c.req.json()
-    } catch {
-      return c.json({ error: "invalid JSON body" }, 400)
-    }
+    const body = await readBodyObject(c)
+    if (body === null) return c.json({ error: "invalid JSON body" }, 400)
     if (typeof body.message !== "string" || body.message.trim() === "")
       return c.json({ error: "message must be a non-empty string" }, 400)
     const push = body.push === true
     const { scope, branch, head, revision } = body
     let options: Parameters<typeof commitRepo>[3]
-    if (scope !== undefined || revision !== undefined) {
+    if (scope !== undefined || revision !== undefined || branch !== undefined || head !== undefined) {
       if ((scope !== "all" && scope !== "staged") || (branch !== null && typeof branch !== "string") ||
           typeof revision !== "string" || !revision ||
           (head !== null && typeof head !== "string")) return c.json({ error: "invalid commit scope" }, 400)
