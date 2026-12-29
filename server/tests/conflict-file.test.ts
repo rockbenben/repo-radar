@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, expect, it } from "vitest"
 import { readConflict, saveConflict } from "../src/conflict-file"
@@ -17,6 +17,8 @@ function conflict(file: string, base: Content, ours: Content, theirs: Content, e
   function commit(content: Content, message: string) {
     if (content === null) unlinkSync(filename)
     else writeFileSync(filename, content)
+    // Keep POSIX worktree permissions consistent with the executable index entry.
+    if (executable && message === "theirs" && process.platform !== "win32") chmodSync(filename, 0o755)
     git(path, "add", "-A")
     if (executable && message === "theirs") git(path, "update-index", "--chmod=+x", "--", file)
     git(path, "commit", "-m", message)
@@ -95,6 +97,8 @@ it.each(["ours", "theirs"])("uses exact binary bytes and mode for %s", async sid
   expect(execFileSync("git", ["show", `:${file}`], { cwd: path })).toEqual(expected)
   expect(git(path, "ls-files", "-s", "-z")).toContain(`${side === "ours" ? "100644" : "100755"} ${oid} 0\t${file}\0`)
   expect(git(path, "ls-files", "-u")).toBe("")
+  expect(git(path, "diff", "--name-only")).toBe("")
+  if (process.platform !== "win32") expect(Boolean(statSync(filename).mode & 0o111)).toBe(side === "theirs")
 })
 
 it.each([
