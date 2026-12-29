@@ -4,11 +4,11 @@ import { basename, dirname, join } from "node:path"
 import { afterAll, describe, expect, it, vi } from "vitest"
 import { DEFAULT_CONFIG, loadConfig, saveConfig, type Config } from "../src/config"
 import { DEFAULT_PORT } from "../src/port"
-import { pendingRepoOps } from "../src/queue"
+import { drainRepoLocks, pendingRepoOps } from "../src/queue"
 import { createApi } from "../src/routes"
 import { RepoStore } from "../src/store"
-import type { IndexState, RepoDiff } from "../src/types"
-import { cleanupFixtures, git, makeRepo } from "./fixtures"
+import type { IndexState, PushPreview, RepoDiff } from "../src/types"
+import { cleanupFixtures, git, makeRepo, makeRepoWithUpstream } from "./fixtures"
 
 afterAll(cleanupFixtures)
 
@@ -623,6 +623,38 @@ describe("api", () => {
       expect(res.status).toBe(404)
     }
     t.cleanup()
+  })
+
+  it("requires a matching confirmation for single and batch push without exposing push URLs", async () => {
+    const repo = makeRepoWithUpstream()
+    const bare = git(repo, "remote", "get-url", "origin").trim()
+    const before = git(bare, "rev-parse", "main")
+    const config = { ...structuredClone(DEFAULT_CONFIG), manualRepos: [repo] }
+    const store = new RepoStore(() => config)
+    await store.refreshAll()
+    const id = store.list()[0].id
+    const app = createApi(store, join(repo, ".git", "test.json"))
+    const post = (url: string, data: object) => app.request(url, { method: "POST", body: JSON.stringify(data) })
+    const preview = await post("/api/push-preview", { repoIds: [id, "missing"] })
+    const { items } = await preview.json() as { items: PushPreview[] }
+    expect(items[1]).toEqual({ repoId: "missing", error: "pushUnavailable" })
+    expect(JSON.stringify(items[0])).not.toContain(basename(bare))
+    if ("error" in items[0]) throw new Error(items[0].error)
+    const single = `/api/repos/${id}/push`
+    const batch = { action: "push", repoIds: [id] }
+    const pushes = [{ repoId: id, revision: items[0].revision }]
+    expect((await post(single, {})).status).toBe(400)
+    expect((await post("/api/batch", batch)).status).toBe(400)
+    expect((await post("/api/batch", { ...batch, repoIds: [id, "other"], pushes })).status).toBe(400)
+    expect((await post(single, { pushes: [{ ...pushes[0], repoId: "other" }] })).status).toBe(400)
+    git(repo, "commit", "--allow-empty", "-m", "unexpected")
+    expect((await post("/api/batch", { ...batch, pushes })).status).toBe(200)
+    await drainRepoLocks(15000)
+    expect(git(bare, "rev-parse", "main")).toBe(before)
+    const fresh = await (await post("/api/push-preview", { repoIds: [id] })).json() as { items: PushPreview[] }
+    expect((await post(single, { pushes: fresh.items })).status).toBe(200)
+    await drainRepoLocks(15000)
+    expect(git(bare, "rev-parse", "main")).toBe(git(repo, "rev-parse", "HEAD"))
   })
 
   it("POST /api/batch validates body and returns taskId", async () => {

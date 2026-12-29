@@ -1,9 +1,10 @@
 import { type Context, Hono } from "hono"
 import { mergeBranch, previewMerge } from "./branch-merge"
+import { previewPush } from "./commit-push"
 import { type Config, checkMinutes, INVALID_WORKLOG_EXPORT_PATH, loadConfig, mergeConfig, saveConfig, validateConfigPatch } from "./config"
 import { readConflict, saveConflict } from "./conflict-file"
 import { WsHub } from "./events"
-import { ACTION_ARGS, commitRepo, createBranch, createStash, deleteBranches, discardChanges, dropStashes, getMergedMainBranches, getRepoDetail, getRepoDiff, listStashes, type RepoAction, recentCommitDiff, repoId, stashAction, stashDiff, switchBranch } from "./git"
+import { commitRepo, createBranch, createStash, deleteBranches, discardChanges, dropStashes, getMergedMainBranches, getRepoDetail, getRepoDiff, listStashes, type RepoAction, recentCommitDiff, repoId, stashAction, stashDiff, switchBranch } from "./git"
 import { getGithubStatus, githubRemoteUrl, githubSlug } from "./github"
 import { changeIndex, readIndex } from "./index-actions"
 import { isCalendarDay } from "./local-date"
@@ -19,7 +20,7 @@ import { cloneRepo, createProject } from "./scaffold"
 import { aggregateHeatmap, buildActivity } from "./stats"
 import { deriveGroup, type RepoStore } from "./store"
 import { type BatchDeps, startBatch, startExec } from "./tasks"
-import type { ActivityResponse, DiffPreview, HeatmapResponse, RepoMutation, RepoStatus, ScanStatus, StashesResponse, TaskStarted, WorklogExportStatus } from "./types"
+import type { ActivityResponse, DiffPreview, HeatmapResponse, PushPreview, RepoMutation, RepoStatus, ScanStatus, StashesResponse, TaskStarted, WorklogExportStatus } from "./types"
 import { queryWorklog } from "./worklog"
 import type { WorklogIndex } from "./worklog-index"
 
@@ -73,7 +74,18 @@ export interface ApiExtras {
   autostart?: { get: () => { supported: boolean; enabled: boolean }; set: (enabled: boolean) => { supported: boolean; enabled: boolean } } // 开机自启（仅单文件 exe 模式注入）
 }
 
-const ACTIONS = new Set<string>(Object.keys(ACTION_ARGS))
+const ACTIONS = new Set<string>(["fetch", "pull", "push"])
+
+function confirmedPushes(ids: string[], input: unknown) {
+  if (!Array.isArray(input) || input.length !== ids.length) return
+  const pushes = new Map<string, string>()
+  for (const item of input) {
+    if (typeof item?.repoId !== "string" || typeof item.revision !== "string" || !/^[a-f0-9]{64}$/.test(item.revision)) return
+    pushes.set(item.repoId, item.revision)
+  }
+  if (new Set(ids).size === ids.length && ids.every(id => pushes.has(id))) return pushes
+}
+
 const OPEN_TARGETS = new Set<string>(["editor", "terminal", "explorer"])
 
 /**
@@ -797,29 +809,47 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
     return c.json(updated ?? { ok: true })
   })
 
-  app.post("/api/repos/:id/:action", (c) => {
+  app.post("/api/push-preview", async (c) => {
+    const ids = (await jsonBody(c))?.repoIds
+    if (!Array.isArray(ids) || !ids.length || !ids.every(id => typeof id === "string") || new Set(ids).size !== ids.length)
+      return c.json({ error: "invalid repoIds" }, 400)
+    c.header("Cache-Control", "no-store")
+    const items = await mapLimit(ids, 4, async repoId => {
+      const repo = store.get(repoId)
+      const unavailable: PushPreview = { repoId, error: "pushUnavailable" }
+      if (!repo) return unavailable
+      return withRepoTarget(repo, path => previewPush(path, repoId)).catch(() => unavailable)
+    })
+    return c.json({ items })
+  })
+
+  app.post("/api/repos/:id/:action", async (c) => {
     const action = c.req.param("action")
     if (!ACTIONS.has(action)) return c.json({ error: "unknown action" }, 404)
     const repo = store.get(c.req.param("id"))
     if (!repo) return c.json({ error: "repo not found" }, 404)
     // scope="single"：这是详情面板里的单个仓库动作，不是看板上的批量——前端据此不弹
     // 顶栏那条「批量…完成」的横幅（结果就地显示在详情面板里）
-    const taskId = startBatch(action as RepoAction, [repo.id], batchDeps, "single")
+    const pushes = action === "push" ? confirmedPushes([repo.id], (await jsonBody(c))?.pushes) : undefined
+    if (action === "push" && !pushes) return c.json({ error: "pushUnavailable" }, 400)
+    const taskId = startBatch(action as RepoAction, [repo.id], batchDeps, "single", pushes)
     return c.json<TaskStarted>({ taskId })
   })
 
   app.post("/api/batch", async (c) => {
-    let body: { action?: unknown; repoIds?: unknown }
+    let body: { action?: unknown; repoIds?: unknown; pushes?: unknown }
     try {
       body = await c.req.json()
     } catch {
       return c.json({ error: "invalid JSON body" }, 400)
     }
-    if (typeof body.action !== "string" || !ACTIONS.has(body.action))
+    if (typeof body?.action !== "string" || !ACTIONS.has(body.action))
       return c.json({ error: "action must be fetch|pull|push" }, 400)
     if (!Array.isArray(body.repoIds) || body.repoIds.length === 0 || !body.repoIds.every((x) => typeof x === "string"))
       return c.json({ error: "repoIds must be a non-empty string array" }, 400)
-    const taskId = startBatch(body.action as RepoAction, body.repoIds, batchDeps)
+    const pushes = body.action === "push" ? confirmedPushes(body.repoIds, body.pushes) : undefined
+    if (body.action === "push" && !pushes) return c.json({ error: "pushUnavailable" }, 400)
+    const taskId = startBatch(body.action as RepoAction, body.repoIds, batchDeps, "batch", pushes)
     return c.json<TaskStarted>({ taskId })
   })
 

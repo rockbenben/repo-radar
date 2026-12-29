@@ -1,14 +1,16 @@
 import { setImmediate } from "node:timers/promises"
 import { afterAll, describe, expect, it } from "vitest"
+import { previewPush } from "../src/commit-push"
+import { withRepoTarget } from "../src/repo-target"
 import { getRepoStatus } from "../src/git"
 import { drainRepoLocks } from "../src/queue"
 import { startBatch, startExec, type BatchDeps } from "../src/tasks"
 import type { BatchProgress, RepoStatus } from "../src/types"
-import { cleanupFixtures, makeRepo, makeRepoWithUpstream } from "./fixtures"
+import { cleanupFixtures, git, makeRepo, makeRepoWithUpstream } from "./fixtures"
 
 afterAll(cleanupFixtures)
 
-async function runBatchToEnd(action: "fetch" | "push", repos: RepoStatus[], extraIds: string[] = []) {
+async function runBatchToEnd(action: "fetch" | "push", repos: RepoStatus[], extraIds: string[] = [], pushes?: Map<string, string>) {
   const map = new Map(repos.map((r) => [r.id, r]))
   const events: BatchProgress[] = []
   let finish: () => void
@@ -23,7 +25,7 @@ async function runBatchToEnd(action: "fetch" | "push", repos: RepoStatus[], extr
       if (p.finished) finish()
     },
   }
-  const taskId = startBatch(action, [...map.keys(), ...extraIds], deps)
+  const taskId = startBatch(action, [...map.keys(), ...extraIds], deps, "batch", pushes)
   await done
   return { taskId, events }
 }
@@ -79,7 +81,9 @@ describe("startBatch", () => {
   it("keeps going when one repo fails and reports it", async () => {
     const good = await getRepoStatus(makeRepoWithUpstream())
     const bad = await getRepoStatus(makeRepo()) // 无 remote，push 必败
-    const { events } = await runBatchToEnd("push", [good, bad])
+    const preview = await withRepoTarget(good, path => previewPush(path, good.id))
+    if ("error" in preview) throw new Error(preview.error)
+    const { events } = await runBatchToEnd("push", [good, bad], [], new Map([[good.id, preview.revision]]))
     const last = events[events.length - 1]
     expect(last.finished).toBe(true)
     expect(last.results.filter((r) => r.ok)).toHaveLength(1)
@@ -160,4 +164,31 @@ describe("startExec 的收尾", () => {
     expect(finishedAt).toBe(events.length - 1) // 提前收摊的话，后面还跟着那个慢仓库的进度事件
     expect(events[finishedAt].results).toHaveLength(2) // 两个仓库的输出都在最终结果里
   })
+})
+
+it("rechecks each approved commit under its repository lock and pushes only the unchanged selection", async () => {
+  const repos = await Promise.all([makeRepoWithUpstream(), makeRepoWithUpstream()].map(path => getRepoStatus(path)))
+  const revisions = new Map<string, string>()
+  for (const repo of repos) {
+    const preview = await withRepoTarget(repo, path => previewPush(path, repo.id))
+    if ("error" in preview) throw new Error(preview.error)
+    revisions.set(repo.id, preview.revision)
+  }
+  const [changed, unchanged] = repos
+  const remote = (repo: RepoStatus) => git(git(repo.path, "remote", "get-url", "origin").trim(), "rev-parse", "main")
+  const before = remote(changed)
+  let task!: ReturnType<typeof runBatchToEnd>
+  await withRepoTarget(changed, async path => {
+    task = runBatchToEnd("push", repos, [], revisions)
+    await setImmediate()
+    git(path, "commit", "--allow-empty", "-m", "after confirmation")
+  })
+  const { events } = await task
+  const last = events[events.length - 1]
+  expect(last.results).toEqual(expect.arrayContaining([
+    expect.objectContaining({ repoId: changed.id, ok: false, message: "pushChanged" }),
+    expect.objectContaining({ repoId: unchanged.id, ok: true }),
+  ]))
+  expect(remote(changed)).toBe(before)
+  expect(remote(unchanged)).toBe(git(unchanged.path, "rev-parse", "HEAD"))
 })

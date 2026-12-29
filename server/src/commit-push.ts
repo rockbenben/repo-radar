@@ -1,4 +1,7 @@
+import { createHash } from "node:crypto"
 import { runGit, splitLines } from "./git"
+import type { PushPreview } from "./types"
+import { readWorktreeMarker } from "./worktree-marker"
 
 export interface PushTarget {
   branch: string
@@ -63,5 +66,31 @@ export async function pushCommit(path: string, target: PushTarget | null, oid: s
   const ref = `refs/heads/${branch}`
   const refs = await runGit(path, ["for-each-ref", "--format=%(HEAD)%09%(refname)%09%(objectname)", "--", ref])
   if (!splitLines(refs).includes(`*\t${ref}\t${oid}`)) throw new Error("push.changed")
-  await runGit(path, ["push", "--no-follow-tags", "--recurse-submodules=no", "--", remote, `${oid}:${destination}`], timeout)
+  return runGit(path, ["push", "--no-follow-tags", "--recurse-submodules=no", "--", remote, `${oid}:${destination}`], timeout)
+}
+
+async function pushSnapshot(path: string) {
+  const marker = readWorktreeMarker(path)
+  if (!marker) return null
+  const refs = await runGit(path, ["for-each-ref", "--format=%(HEAD)%09%(refname)%09%(objectname)", "refs/heads/"])
+  const current = refs.stdout.split(/\r?\n/).find(line => line.startsWith("*\trefs/heads/"))
+  if (!current) return null
+  const [, ref, head] = current.split("\t")
+  const target = await pushTarget(path, ref.slice("refs/heads/".length))
+  if (!target || !head) return null
+  const revision = createHash("sha256").update(JSON.stringify([path, marker, head, target])).digest("hex")
+  return { target, head, revision }
+}
+
+export async function previewPush(path: string, repoId: string): Promise<PushPreview> {
+  const snapshot = await pushSnapshot(path)
+  if (!snapshot) return { repoId, error: "pushUnavailable" }
+  const { target, head, revision } = snapshot
+  return { repoId, branch: target.branch, head, remote: target.remote, destination: target.destination.slice("refs/heads/".length), revision }
+}
+
+export async function pushReviewed(path: string, revision: string, timeout: number) {
+  const snapshot = await pushSnapshot(path)
+  if (!snapshot || snapshot.revision !== revision) throw new Error("push.changed")
+  return pushCommit(path, snapshot.target, snapshot.head, timeout)
 }

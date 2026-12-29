@@ -1,0 +1,6 @@
+.rr-targets.rr-push-review{max-height:min(52dvh,480px);overflow-wrap:anywhere}
+.rr-push-route{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:8px;font:13px var(--mono)}
+.rr-push-route .rr-target-branch{margin:0}
+.rr-push-route code{flex-basis:100%;font:12px var(--mono);user-select:all;color:var(--dim)}
+.rr-push-skip{margin-top:6px;color:var(--chip-c-fg)}
+.rr-push-retry{justify-self:start}

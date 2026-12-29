@@ -25,11 +25,14 @@ let counter = 0
  * 弹窗要靠它的回执兑现 ✓/✗）。标记出来是为了让前端知道「这不是用户发起的批量」——
  * 顶栏那条「批量…完成」的横幅只该出现在真批量上。
  */
-export function startBatch(action: RepoAction, repoIds: string[], deps: BatchDeps, scope: "batch" | "single" = "batch"): string {
+export function startBatch(
+  action: RepoAction, repoIds: string[], deps: BatchDeps, scope: "batch" | "single" = "batch",
+  pushes?: ReadonlyMap<string, string>,
+): string {
   const taskId = `batch-${RUN_ID}-${++counter}`
   const results: BatchResultItem[] = []
   const total = repoIds.length
-  const targets = repoIds.map((id) => ({ id, repo: deps.getRepo(id) }))
+  const targets = repoIds.map((id) => ({ id, repo: deps.getRepo(id), revision: pushes?.get(id) }))
 
   const progress = (current: string | null, finished: boolean): void => {
     const payload: BatchProgress = { taskId, action, done: results.length, total, current, results: [...results], finished, scope }
@@ -38,7 +41,7 @@ export function startBatch(action: RepoAction, repoIds: string[], deps: BatchDep
 
   progress(null, false)
   // 整批算一笔待办（见 trackPending）：finished 广播也包在里面，退出排空要等到前端收到收摊信号
-  void trackPending(() => mapLimit(targets, BATCH_CONCURRENCY, async ({ id, repo }) => {
+  void trackPending(() => mapLimit(targets, BATCH_CONCURRENCY, async ({ id, repo, revision }) => {
     let pushed = false
     try {
       if (!repo) {
@@ -48,7 +51,7 @@ export function startBatch(action: RepoAction, repoIds: string[], deps: BatchDep
         return
       }
       progress(repo.name, false)
-      const result = await withRepoTarget(repo, (path) => runRepoAction(path, action))
+      const result = await withRepoTarget(repo, (path) => runRepoAction(path, action, revision))
       results.push({ repoId: id, name: repo.name, ...result })
       pushed = true
       const updated = await deps.refreshOne(id)

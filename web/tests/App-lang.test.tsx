@@ -44,6 +44,7 @@ function stubFetch(repos: RepoStatus[], manualUpdates = false): void {
     "fetch",
     vi.fn(async (input: unknown, init?: { method?: string }) => {
       const url = String(input)
+      if (url === "/api/push-preview") return json({ items: repos.map(repo => ({ repoId: repo.id, error: "pushUnavailable" })) })
       // POST /api/scan 是 rescan（返回整份 repos），GET 是扫描时刻 + 监听覆盖数
       if (url.includes("/api/scan")) return (init?.method ?? "GET").toUpperCase() === "POST" ? json(repos) : json({ lastScanAt: null, watch: { watched: 0, total: 0 } })
       if (url.includes("/api/repos")) return json(repos)
@@ -300,7 +301,7 @@ it("includes hidden selections in review and previews commands on Enter", async 
   await screen.findByText(/1 个已选仓库不在当前列表中/)
   fireEvent.click(screen.getByRole("button", { name: /推\s*送$/ }))
   const review = within(await screen.findByRole("dialog"))
-  expect(review.getByText("D:\\repos\\widget")).toBeTruthy()
+  expect(await review.findByText("D:\\repos\\widget")).toBeTruthy()
   fireEvent.click(review.getByRole("button", { name: /取\s*消/ }))
   expect(fetch).not.toHaveBeenCalledWith("/api/batch", expect.anything())
   fireEvent.click(screen.getByRole("button", { name: /运行命令/ }))
@@ -397,4 +398,82 @@ it("leaves an active settings form intact when the tray asks to open the palette
   } finally {
     delete window.repoRadarWindow
   }
+})
+
+function pushSetup(repos: RepoStatus[]) {
+  const calls: { url: string; body: unknown }[] = []
+  const preview = { repoId: "r1", branch: "review", remote: "fork", destination: "topic", head: "abcd".repeat(10), revision: "reviewed" }
+  stubFetch(repos)
+  const fallback = fetch
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url === "/api/push-preview") {
+      const { repoIds } = JSON.parse(String(init?.body)) as { repoIds: string[] }
+      return json({ items: repoIds.map(repoId => repoId === "r1" ? preview : { repoId, error: "pushUnavailable" }) })
+    }
+    if (url === "/api/batch" || url.endsWith("/push")) {
+      calls.push({ url, body: JSON.parse(String(init?.body)) })
+      return json({ taskId: "push-task" })
+    }
+    if (url.includes("/heatmap")) return json({ days: [] })
+    if (url.endsWith("/index")) return json({ branch: "main", conflicted: [], unstaged: [], untracked: [], staged: [] })
+    if (url.endsWith("/detail")) return json({ branches: [], remoteBranches: [], stashes: [], recentCommits: [] })
+    return fallback(url, init)
+  })
+  render(<Harness />)
+  return { calls, preview }
+}
+
+it("reviews live push destinations and sends only eligible targets from a mixed selection", async () => {
+  const { calls, preview } = pushSetup([repo({}), repo({ id: "r2", name: "empty", path: "D:/repos/empty" })])
+  for (const name of ["demo", "empty"]) fireEvent.click(await screen.findByRole("checkbox", { name }))
+  const actions = document.querySelector<HTMLElement>(".rr-batch-actions")!
+  fireEvent.click(within(actions).getByRole("button", { name: /推\s*送/ }))
+  const dialog = within((await screen.findByText("确认推送")).closest<HTMLElement>('[role="dialog"]')!)
+  await dialog.findByText(preview.head)
+  expect(dialog.getByText("review")).toBeTruthy()
+  expect(dialog.getByText("fork/topic")).toBeTruthy()
+  expect(dialog.getByText(/已跳过/)).toBeTruthy()
+  act(() => FakeWebSocket.last!.onmessage!({ data: JSON.stringify({ type: "repo:updated", payload: { repo: repo({ branch: "switched" }) } }) }))
+  expect(calls).toEqual([])
+  fireEvent.click(dialog.getByRole("button", { name: "推送 1 个仓库" }))
+  await waitFor(() => expect(calls).toEqual([{ url: "/api/batch", body: {
+    action: "push", repoIds: ["r1"], pushes: [{ repoId: "r1", revision: "reviewed" }],
+  } }]))
+})
+
+it("canceling a detail push does not start a task or show unknown status", async () => {
+  const { calls, preview } = pushSetup([repo({ ahead: 1, upstream: "origin/main" })])
+  fireEvent.click(await screen.findByRole("button", { name: "demo" }))
+  const push = await screen.findByTitle("把本地提交推送到远程")
+  fireEvent.click(push)
+  const dialog = within((await screen.findByText("确认推送")).closest<HTMLElement>('[role="dialog"]')!)
+  await dialog.findByText(preview.head)
+  fireEvent.click(dialog.getByRole("button", { name: /取\s*消/ }))
+  await waitFor(() => expect(document.querySelector(".rr-d-syncmsg")).toBeNull())
+  expect(calls).toEqual([])
+  fireEvent.click(push)
+  fireEvent.click(await screen.findByRole("button", { name: "推送 1 个仓库" }))
+  await waitFor(() => expect(calls).toEqual([{ url: "/api/repos/r1/push", body: { pushes: [{ repoId: "r1", revision: "reviewed" }] } }]))
+  act(() => FakeWebSocket.last!.onmessage!({ data: JSON.stringify({ type: "batch:progress", payload: {
+    taskId: "push-task", action: "push", done: 1, total: 1, current: null, finished: true, scope: "single",
+    results: [{ repoId: "r1", name: "demo", ok: false, message: "pushChanged" }],
+  } }) }))
+  expect(await screen.findByText(/请重新确认/, { selector: ".rr-d-syncmsg .d" })).toBeTruthy()
+})
+
+it("requires a retry after a failed dashboard push review and skips unavailable repositories", async () => {
+  const { calls } = pushSetup([repo({ id: "r2", ahead: 1, upstream: "origin/main" })])
+  const fallback = fetch
+  let offline = true
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    url === "/api/push-preview" && offline ? Response.json({}, { status: 503 }) : fallback(url, init))
+  fireEvent.click(await screen.findByRole("button", { name: "推送" }))
+  await screen.findByText(/HTTP 503/)
+  const button = screen.getByRole("button", { name: "推送 0 个仓库" })
+  expect(button.hasAttribute("disabled")).toBe(true)
+  offline = false
+  fireEvent.click(screen.getByRole("button", { name: /重\s*试/ }))
+  await screen.findByText(/已跳过/)
+  expect(button.hasAttribute("disabled")).toBe(true)
+  expect(calls).toEqual([])
 })

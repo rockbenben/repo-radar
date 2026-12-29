@@ -50,7 +50,7 @@ export function DetailPanel({
   onOpen: (id: string, target: "editor" | "terminal" | "explorer") => void
   onCopyPath: (path: string) => void
   onRemoteChange?: (repo: RepoStatus) => void
-  onSync: (action: "fetch" | "pull" | "push") => Promise<{ ok: boolean; message: string } | null>
+  onSync: (action: "fetch" | "pull" | "push") => Promise<{ ok: boolean; message: string } | null | undefined>
   onLog: (ok: boolean, text: string) => void
   onClose: () => void
 }) {
@@ -112,6 +112,7 @@ export function DetailPanel({
     setSyncResult(null)
     try {
       const r = await onSync(action)
+      if (r === undefined) return
       if (r === null) setSyncResult({ action, ok: null, message: t("detail.syncUnknown") })
       else setSyncResult({ action, ok: r.ok, message: r.message })
       if (r?.ok && action === "fetch") await refreshDetail()

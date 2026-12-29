@@ -31,7 +31,12 @@ export function BatchTools({ repos, visible, selected, filterAction, onClear, on
 
   function review(action: Plan["action"], filtered = false) {
     const targets = filtered ? visible : repos.filter((repo) => selected.has(repo.id))
-    if (targets.length) setPlan({ action, targets, filtered })
+    if (!targets.length) return
+    if (action === "push") {
+      void onSync(action, targets.map(repo => repo.id))
+      return
+    }
+    setPlan({ action, targets, filtered })
   }
 
   async function submit(dryRun = false) {

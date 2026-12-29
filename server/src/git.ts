@@ -814,10 +814,9 @@ async function stashCount(path: string): Promise<number> {
 
 export type RepoAction = "fetch" | "pull" | "push"
 
-export const ACTION_ARGS: Record<RepoAction, string[]> = {
+const ACTION_ARGS = {
   fetch: ["fetch"],
   pull: ["pull", "--ff-only"],
-  push: ["push"],
 }
 
 const ACTION_TIMEOUT_MS = 120_000
@@ -886,14 +885,21 @@ export async function fastForwardUpstream(
   return true
 }
 
-export async function runRepoAction(path: string, action: RepoAction): Promise<{ ok: boolean; message: string }> {
+export async function runRepoAction(path: string, action: RepoAction, revision?: string): Promise<{ ok: boolean; message: string }> {
   try {
-    const r = await runGit(path, ACTION_ARGS[action], ACTION_TIMEOUT_MS)
+    let r: GitResult
+    if (action === "push") {
+      if (!revision) return { ok: false, message: "pushUnavailable" }
+      const { pushReviewed } = await import("./commit-push")
+      r = await pushReviewed(path, revision, ACTION_TIMEOUT_MS)
+    } else {
+      r = await runGit(path, ACTION_ARGS[action], ACTION_TIMEOUT_MS)
+    }
     const lines = (`${r.stdout}\n${r.stderr}`).trim().split("\n")
     return { ok: true, message: lines[lines.length - 1] ?? "" }
   } catch (err) {
     const message = gitErrMessage(err)
-    return { ok: false, message: action === "push" && message === "fatal: No configured push destination." ? "noPushDestination" : message }
+    return { ok: false, message: action === "push" && message === "push.changed" ? "pushChanged" : message }
   }
 }
 
