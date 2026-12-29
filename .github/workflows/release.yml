@@ -165,18 +165,15 @@ jobs:
           set -euo pipefail
           cd out
           find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
+      - id: note_mode
+        name: Preserve authored GitHub draft notes
+        run: node scripts/release-note-mode.mjs
       - name: Check the remote tag and published release
         run: node .github/scripts/release-state.mjs guard
       - id: stage
         uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ env.TAG }}
-          draft: true
-          prerelease: false
-          fail_on_unmatched_files: true
-          generate_release_notes: true
-          files: out/*
-          body: |
+        env:
+          DEFAULT_RELEASE_BODY: |
             ## Downloads
 
             - **Windows x64 / ARM64:** one NSIS installer for both architectures. The installer is unsigned and may prompt SmartScreen.
@@ -185,6 +182,15 @@ jobs:
 
             Git must be installed and available on PATH. GitHub features also use the GitHub CLI.
             Verify downloads against `SHA256SUMS`. The Windows and Linux in-app updaters use the `latest*.yml` manifests.
+        with:
+          tag_name: ${{ env.TAG }}
+          draft: true
+          prerelease: false
+          fail_on_unmatched_files: true
+          # v3 preserves existing metadata only with both automatic generation and supplied body disabled.
+          generate_release_notes: ${{ steps.note_mode.outputs.preserve != 'true' }}
+          files: out/*
+          body: ${{ steps.note_mode.outputs.preserve != 'true' && env.DEFAULT_RELEASE_BODY || '' }}
       - name: Publish the verified draft
         env:
           RELEASE_ID: ${{ steps.stage.outputs.id }}
