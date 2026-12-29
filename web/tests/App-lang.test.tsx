@@ -267,3 +267,47 @@ it("opens the selected repository in the terminal even after the pointer passes 
     body: JSON.stringify({ target: "terminal" }),
   }))
 })
+
+it("previews a clone destination and submits the parent directory separately", async () => {
+  stubFetch([repo({})])
+  render(<Harness />)
+  await screen.findByRole("checkbox", { name: "demo" })
+  fireEvent.click(screen.getByRole("button", { name: /新增/ }))
+  fireEvent.click(await screen.findByRole("menuitem", { name: /克隆仓库/ }))
+  const dialog = within(await screen.findByRole("dialog"))
+  const url = "git@github.com:example/widget.git"
+  fireEvent.change(dialog.getByLabelText("远程 URL"), { target: { value: url } })
+  await dialog.findByText("D:\\repos\\widget")
+  const clone = dialog.getByRole("button", { name: /克\s*隆$/ })
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ error: "Folder exists" }), { status: 409 }))
+  fireEvent.click(clone)
+  await dialog.findByRole("alert")
+  expect(dialog.getByDisplayValue(url)).toBeTruthy()
+  fireEvent.click(clone)
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  expect(vi.mocked(fetch).mock.calls.filter(([path]) => path === "/api/clone")).toHaveLength(2)
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/clone", expect.objectContaining({
+    body: JSON.stringify({ url, parent: CONFIG.roots[0] }),
+  })))
+})
+
+it("includes hidden selections in review and previews commands on Enter", async () => {
+  stubFetch([repo({}), repo({ id: "r2", name: "widget", path: "D:\\repos\\widget" })])
+  render(<Harness />)
+  fireEvent.click(await screen.findByRole("checkbox", { name: "demo" }))
+  fireEvent.click(screen.getByRole("checkbox", { name: "widget" }))
+  fireEvent.change(document.querySelector(".rr-search input")!, { target: { value: "demo" } })
+  await screen.findByText(/1 个已选仓库不在当前列表中/)
+  fireEvent.click(screen.getByRole("button", { name: /推\s*送$/ }))
+  const review = within(await screen.findByRole("dialog"))
+  expect(review.getByText("D:\\repos\\widget")).toBeTruthy()
+  fireEvent.click(review.getByRole("button", { name: /取\s*消/ }))
+  expect(fetch).not.toHaveBeenCalledWith("/api/batch", expect.anything())
+  fireEvent.click(screen.getByRole("button", { name: /运行命令/ }))
+  const command = within(await screen.findByRole("dialog")).getByRole("textbox")
+  fireEvent.change(command, { target: { value: "git status" } })
+  fireEvent.keyDown(command, { key: "Enter", keyCode: 13 })
+  const calls = vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/exec")
+  expect(calls).toHaveLength(1)
+  expect(JSON.parse(String(calls[0][1]?.body))).toEqual({ command: "git status", repoIds: ["r1", "r2"], dryRun: true })
+})

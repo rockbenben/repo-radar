@@ -1,10 +1,12 @@
 import { App as AntdApp, Button, Dropdown, Input, InputNumber, Modal, Popconfirm, Segmented, Select, Switch, Tooltip } from "antd"
 import { type ChangeEvent, type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { githubRemoteUrl, isGithubInboxKind } from "../../shared/src/github"
+import { BatchTools } from "./components/BatchTools"
 import { CockpitHero, type QueueItem } from "./components/CockpitHero"
 import { CommandPalette } from "./components/CommandPalette"
 import { DetailPanel } from "./components/DetailPanel"
 import { LogView } from "./components/LogView"
+import { ProjectDialog } from "./components/ProjectDialog"
 import { RepoCard } from "./components/RepoCard"
 import { ScanConfigEditor } from "./components/ScanConfigEditor"
 import { ScopeMark } from "./components/ScopeMark"
@@ -154,9 +156,7 @@ export default function App({
   const [showArchived, setShowArchived] = useState(() => pref("arch", "0") === "1")
   const [stashView, setStashView] = useState<{ repoId?: string } | null>(null)
   const showStash = stashView !== null
-  const [batchTag, setBatchTag] = useState("")
-  const [execCmd, setExecCmd] = useState("")
-  const [execResultOpen, setExecResultOpen] = useState(false)
+  const [output, setOutput] = useState<BatchProgress | null>(null)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [addMenuOpen, setAddMenuOpen] = useState(false)
   const addMenuTrigger = useRef<HTMLButtonElement>(null)
@@ -219,18 +219,12 @@ export default function App({
   const [checkUpdates, setCheckUpdates] = useState(false)
   const [checkingUpdate, setCheckingUpdate] = useState(false) // 手动检查进行中（原生对话框在主进程那边弹）
   const manifestFileRef = useRef<HTMLInputElement>(null)
-  const [newOpen, setNewOpen] = useState(false)
-  const [newParent, setNewParent] = useState("")
-  const [newName, setNewName] = useState("")
-  const [creating, setCreating] = useState(false)
+  const [project, setProject] = useState<{ mode: "new" | "clone"; initialParent: string; initialValue: string } | null>(null)
+  const [defaultRoot, setDefaultRoot] = useState("")
   const [views, setViews] = useState<SavedView[]>(loadViews)
   const [viewName, setViewName] = useState<string | null>(null)
   const [saveViewOpen, setSaveViewOpen] = useState(false)
   const [newViewName, setNewViewName] = useState("")
-  const [cloneOpen, setCloneOpen] = useState(false)
-  const [cloneUrl, setCloneUrl] = useState("")
-  const [cloneParent, setCloneParent] = useState("")
-  const [cloning, setCloning] = useState(false)
   const [detailId, setDetailId] = useState<string | null>(null)
   const detailRepo = detailId !== null ? (repos.find((r) => r.id === detailId) ?? null) : null
   const detailOpener = useRef<HTMLElement | null>(null)
@@ -479,14 +473,27 @@ export default function App({
     setViews((prev) => [...prev.filter((x) => x.name !== name), v])
     setViewName(name)
   }
+  const saveView = () => {
+    const name = newViewName.trim()
+    if (!name) return
+    saveCurrentView(name)
+    setSaveViewOpen(false)
+  }
   const deleteView = (name: string) => {
     setViews((prev) => prev.filter((x) => x.name !== name))
     if (viewName === name) setViewName(null)
   }
 
   async function runBatch(action: "fetch" | "pull" | "push", ids: string[]) {
-    if (ids.length === 0) return
-    await fetch("/api/batch", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ action, repoIds: ids }) })
+    if (!ids.length) return false
+    try {
+      const response = await fetch("/api/batch", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ action, repoIds: ids }) })
+      if (!response.ok) throw new Error()
+      return true
+    } catch {
+      message.error(t("msg.execFail"))
+      return false
+    }
   }
 
   // 单仓库同步：起一个任务并等它真正跑完（靠 batch:progress WS 回执兑现），供弹窗就地显示「进行中 → ✓/✗」
@@ -517,19 +524,6 @@ export default function App({
         resolve(r)
       })
     })
-  }
-
-  async function runExec(dryRun: boolean) {
-    const command = execCmd.trim()
-    const ids = [...selected]
-    if (command === "" || ids.length === 0) return
-    try {
-      const r = await fetch("/api/exec", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ command, repoIds: ids, dryRun }) })
-      if (!r.ok) throw new Error()
-      addLog(true, t("msg.execLog", { mode: dryRun ? t("msg.execDry") : t("msg.execRun"), n: ids.length, cmd: command }))
-    } catch {
-      message.error(t("msg.execFail"))
-    }
   }
 
   const openRepo = useCallback(async (id: string, target: "editor" | "terminal" | "explorer") => {
@@ -593,17 +587,23 @@ export default function App({
           (s.missing.length ? t("msg.importOffMachine", { n: s.missing.length }) : ""),
       )
       if (s.missing.length > 0) {
-        modal.info({
+        const notice = modal.info({
+          centered: true,
+          className: "rr-confirm",
+          width: 560,
+          okText: t("common.close"),
           title: t("modal.importMissingTitle", { n: s.missing.length }),
           content: (
-            <div style={{ maxHeight: "50vh", overflowY: "auto" }}>
-              <div style={{ color: "var(--dim)", fontSize: 12, marginBottom: 8 }}>{t("modal.importMissingHint")}</div>
-              {s.missing.map((m) => (
-                <div key={m.name} className="mono" style={{ fontSize: 12, padding: "2px 0" }}>
-                  {m.name}
-                  {m.remote ? <span style={{ color: "var(--sig)" }}> · {m.remote}</span> : <span style={{ color: "var(--dim)" }}> · {t("modal.noRemote")}</span>}
-                </div>
-              ))}
+            <div className="rr-form">
+              <span className="rr-hint">{t("modal.importMissingHint")}</span>
+              <div className="rr-targets">
+                {s.missing.map(({ name, remote }) => (
+                  <div key={`${name}:${remote}`} className="rr-missing">
+                    <div><strong>{name}</strong><div className="rr-hint">{remote || t("modal.noRemote")}</div></div>
+                    {remote && <Button onClick={() => { notice.destroy(); openProject("clone", remote) }}>{t("modal.clone")}</Button>}
+                  </div>
+                ))}
+              </div>
             </div>
           ),
         })
@@ -628,7 +628,7 @@ export default function App({
     async (id: string, patch: { favorite?: boolean; tags?: string[]; group?: string | null; note?: string | null; archived?: boolean; autoPull?: boolean | null }) => {
       try {
         const res = await fetch(`/api/repos/${id}/meta`, { method: "PATCH", headers: JSON_HEADERS, body: JSON.stringify(patch) })
-        if (!res.ok) return
+        if (!res.ok) return false
         const updated = (await res.json()) as RepoStatus
         setRepos((rs) => mergeRepo(rs, updated))
         const minutes = res.headers.get("X-Repo-Radar-Remote-Refresh-Minutes")
@@ -636,8 +636,9 @@ export default function App({
           setAutoFetchMinutes(Number(minutes))
           setFetchMinutesInput(Number(minutes))
         }
+        return true
       } catch {
-        // 静默：保持原状
+        return false
       }
     },
     [],
@@ -683,86 +684,20 @@ export default function App({
     [],
   )
 
-  function openNewProject() {
-    // 建议下一个 365 编号 + 沿用现有编号项目的父目录
+  function openProject(mode: "new" | "clone", remote = "") {
     const numbered = repos.filter((r) => /^\d{3}-/.test(r.name))
-    if (numbered.length > 0) {
-      const max = Math.max(...numbered.map((r) => Number(r.name.slice(0, 3))))
-      const sample = numbered[0]
-      setNewParent(parentOf(sample.path, sample.name))
-      setNewName(`${String(max + 1).padStart(3, "0")}-`)
-    } else {
-      setNewParent("")
-      setNewName("")
-    }
-    setNewOpen(true)
+    const sample = numbered[0]
+    const initialParent = sample ? parentOf(sample.path, sample.name) : defaultRoot
+    const next = numbered.reduce((max, r) => Math.max(max, Number(r.name.slice(0, 3))), 0) + 1
+    const initialValue = mode === "clone" ? remote : sample ? `${String(next).padStart(3, "0")}-` : ""
+    setProject({ mode, initialParent, initialValue })
   }
 
-  async function submitNewProject() {
-    if (!newParent.trim() || !newName.trim()) {
-      message.warning(t("msg.fillParentName"))
-      return
-    }
-    setCreating(true)
-    try {
-      const res = await fetch("/api/new-project", {
-        method: "POST",
-        headers: JSON_HEADERS,
-        body: JSON.stringify({ parent: newParent.trim(), name: newName.trim() }),
-      })
-      const data = (await res.json()) as { error?: string }
-      if (!res.ok) {
-        message.error(errText(t, data.error) || t("msg.createFail"))
-        return
-      }
-      message.success(t("msg.createOk", { name: newName.trim() }))
-      addLog(true, t("msg.createLog", { name: newName.trim() }))
-      setNewOpen(false)
-      await rescan()
-    } catch (err) {
-      message.error(`${t("msg.createFail")}: ${String(err)}`)
-    } finally {
-      setCreating(false)
-    }
-  }
-
-  function commonParent(): string {
-    const numbered = repos.filter((r) => /^\d{3}-/.test(r.name))
-    if (numbered.length === 0) return ""
-    const s = numbered[0]
-    return parentOf(s.path, s.name)
-  }
-  function openClone() {
-    setCloneParent(commonParent())
-    setCloneUrl("")
-    setCloneOpen(true)
-  }
-  async function submitClone() {
-    if (!cloneUrl.trim() || !cloneParent.trim()) {
-      message.warning(t("msg.fillUrlParent"))
-      return
-    }
-    setCloning(true)
-    try {
-      const res = await fetch("/api/clone", {
-        method: "POST",
-        headers: JSON_HEADERS,
-        body: JSON.stringify({ url: cloneUrl.trim(), parent: cloneParent.trim() }),
-      })
-      const data = (await res.json()) as { error?: string }
-      if (!res.ok) {
-        message.error(errText(t, data.error) || t("msg.cloneFail"))
-        return
-      }
-      message.success(t("msg.cloneOk"))
-      addLog(true, t("msg.cloneLog", { url: cloneUrl.trim() }))
-      setCloneOpen(false)
-      await rescan()
-    } catch (err) {
-      message.error(`${t("msg.cloneFail")}: ${String(err)}`)
-    } finally {
-      setCloning(false)
-    }
+  function projectCreated(mode: "new" | "clone", value: string) {
+    message.success(mode === "new" ? t("msg.createOk", { name: value }) : t("msg.cloneOk"))
+    addLog(true, mode === "new" ? t("msg.createLog", { name: value }) : t("msg.cloneLog", { url: value }))
+    setProject(null)
+    void rescan()
   }
 
   // 自动化开关状态存服务端 config：三个后台行为**一律默认关闭**——autoWatch 文件监听虽然纯
@@ -794,6 +729,7 @@ export default function App({
         setNotifications(!!c.notifications)
         setCheckUpdates(!!c.checkUpdates)
         setHasRoots(configHasRoots(c))
+        setDefaultRoot(Array.isArray(c.roots) && c.roots.length === 1 ? c.roots[0] : "")
         setScanRoots(
           [...(Array.isArray(c.roots) ? c.roots : []), ...(Array.isArray(c.manualRepos) ? c.manualRepos : [])].filter(
             (x): x is string => typeof x === "string",
@@ -1297,8 +1233,7 @@ export default function App({
                   domEvent.preventDefault()
                   addMenuTrigger.current?.focus()
                   if (key === "scan") openScanSettings()
-                  else if (key === "new") openNewProject()
-                  else if (key === "clone") openClone()
+                  else if (key === "new" || key === "clone") openProject(key)
                   else if (key === "export") exportManifest()
                   else if (key === "import") manifestFileRef.current?.click()
                 },
@@ -1651,6 +1586,7 @@ export default function App({
                       {t("settings.quit")}<span className="hint">{t("settings.quitHint")}</span>
                     </span>
                     <Popconfirm
+                      okButtonProps={{ danger: true }}
                       title={t("settings.quitConfirm")}
                       description={t("settings.quitHint")}
                       okText={t("settings.quitBtn")}
@@ -1687,55 +1623,47 @@ export default function App({
 
       {batch && (
         <div className="rr-annun" role="status">
-          <span
-            className="mono"
-            style={{
-              fontSize: 12,
-              color: batch.finished ? (failed.length > 0 ? "var(--crit)" : "var(--ok)") : "var(--text)",
-            }}
-          >
+          {!batch.finished && <progress max={Math.max(1, batch.total)} value={batch.done} />}
+          <span className={batch.finished ? failed.length ? "fail" : "ok" : ""}>
             {batchBannerText(batch, failed)}
           </span>
-          {batch.finished && batch.results.some((r) => r.output !== undefined) && (
-            <Button size="small" type="text" onClick={() => setExecResultOpen(true)}>
-              {t("batch.viewOutput")}
-            </Button>
-          )}
           {batch.finished && (
-            <Button size="small" type="text" onClick={() => setBatch(null)}>
-              {t("common.close")}
-            </Button>
+            <>
+              {batch.results.length > 0 && (
+                <Button size="small" onClick={() => setOutput(batch)}>
+                  {batch.results.some((r) => r.output !== undefined) ? t("batch.viewOutput") : t("batch.results")}
+                </Button>
+              )}
+              <Button size="small" type="text" onClick={() => setBatch(null)}>{t("common.close")}</Button>
+            </>
           )}
         </div>
       )}
 
-      <Modal
-        open={execResultOpen}
-        onCancel={() => setExecResultOpen(false)}
-        footer={null}
-        width={760}
-        title={
-          <span className="mono" style={{ color: "var(--hi)" }}>
-            {t("exec.outputTitle", { action: batchActionWord(batch?.action ?? "", batch?.dryRun) })}
-          </span>
-        }
-        styles={{ body: { maxHeight: "72vh", overflowY: "auto" } }}
-      >
-        {batch?.results.map((r) => (
-          <div key={r.repoId} style={{ marginBottom: 14 }}>
-            <div className="mono" style={{ fontSize: 12, color: r.ok ? "var(--ok)" : "var(--crit)" }}>
-              {r.ok ? "✓" : "✗"} {r.name}
-              {/* 退出码与错误说明分两段：退出码是数字（本地化的 exec.exit），
-                  错误说明是服务端给的**错误码**（本地化由 errText 负责，细节原样附后） */}
-              {typeof r.code === "number" && ` · ${t("exec.exit", { code: r.code })}`}
-              {r.message !== "" && ` · ${errText(t, r.message)}`}
-            </div>
-            {r.output !== undefined && r.output !== "" && (
-              <pre className="rr-exec-out">{r.output}</pre>
-            )}
+      {output && (
+        <Modal
+          open centered rootClassName="rr-dialog" width={760}
+          onCancel={() => setOutput(null)}
+          closable={{ "aria-label": t("common.close") }}
+          footer={<Button onClick={() => setOutput(null)}>{t("common.close")}</Button>}
+          title={output.results.some((r) => r.output !== undefined)
+            ? t("exec.outputTitle", { action: batchActionWord(output.action, output.dryRun) })
+            : `${t("batch.results")} · ${actionWord(output.action)}`}
+        >
+          <div className="rr-form">
+            {output.results.map((r) => (
+              <div className="rr-target" key={r.repoId}>
+                <strong className={r.ok ? "ok" : "fail"}>
+                  {r.ok ? "✓" : "✗"} {r.name}
+                  {typeof r.code === "number" && ` · ${t("exec.exit", { code: r.code })}`}
+                </strong>
+                {r.message && <span>{errText(t, r.message)}</span>}
+                {r.output && <pre className="rr-exec-out" dir="ltr">{r.output}</pre>}
+              </div>
+            ))}
           </div>
-        ))}
-      </Modal>
+        </Modal>
+      )}
 
       {view === "worklog" ? (
         <WorklogView lastScanAt={lastScanAt} onOpenRepo={showRepoDetail} onOpenExport={() => openSettings("export")} />
@@ -1949,64 +1877,16 @@ export default function App({
               </div>
             )}
             {((attention && LAMP_OP[attention] && visible.length > 0) || selected.size > 0) && (
-              <div className="rr-batch-tools">
-                {attention && LAMP_OP[attention] && visible.length > 0 && (
-                  <Button
-                    size="small"
-                    type="primary"
-                    ghost
-                    onClick={() => runBatch(LAMP_OP[attention]!, visible.map((r) => r.id))}
-                  >
-                    {t("annun.batchAll", { op: actionWord(LAMP_OP[attention]!), n: visible.length })}
-                  </Button>
-                )}
-                {selected.size > 0 && (
-                  <>
-                    <span className="mono" style={{ fontSize: 11, color: "var(--dim)" }}>
-                      {t("annun.selected", { n: selected.size })}
-                    </span>
-                    {(["fetch", "pull", "push"] as const).map((a) => (
-                      <Button key={a} size="small" onClick={() => runBatch(a, [...selected])}>
-                        {t("annun.batch", { action: actionWord(a) })}
-                      </Button>
-                    ))}
-                    <Input
-                      size="small"
-                      style={{ width: 120 }}
-                      placeholder={t("annun.tagPlaceholder")}
-                      value={batchTag}
-                      onChange={(e) => setBatchTag(e.target.value)}
-                      onPressEnter={() => {
-                        const tg = batchTag.trim()
-                        if (!tg) return
-                        for (const id of selected) {
-                          const r = repos.find((x) => x.id === id)
-                          if (r && !r.tags.includes(tg)) patchMeta(id, { tags: [...r.tags, tg] })
-                        }
-                        setBatchTag("")
-                      }}
-                    />
-                    <Input
-                      size="small"
-                      style={{ width: 190 }}
-                      placeholder={t("annun.execPlaceholder")}
-                      value={execCmd}
-                      onChange={(e) => setExecCmd(e.target.value)}
-                      onPressEnter={() => runExec(false)}
-                      title={t("annun.execTip")}
-                    />
-                    <Button size="small" onClick={() => runExec(false)} disabled={execCmd.trim() === ""}>
-                      {t("annun.run")}
-                    </Button>
-                    <Button size="small" type="text" onClick={() => runExec(true)} disabled={execCmd.trim() === ""} title={t("annun.dryRunTip")}>
-                      {t("annun.dryRun")}
-                    </Button>
-                    <Button size="small" type="text" onClick={() => setSelected(new Set())}>
-                      {t("annun.clear")}
-                    </Button>
-                  </>
-                )}
-              </div>
+              <BatchTools
+                repos={repos}
+                selected={selected}
+                visible={visible}
+                filterAction={attention ? LAMP_OP[attention] : undefined}
+                onClear={() => setSelected(new Set())}
+                onTag={patchMeta}
+                onSync={runBatch}
+                onLog={addLog}
+              />
             )}
             {(() => {
               const faves = active.filter((r) => r.favorite)
@@ -2118,106 +1998,56 @@ export default function App({
 
       <CommandPalette open={paletteOpen} repos={active} onClose={() => setPaletteOpen(false)} onOpen={openRepo} onCopyPath={copyPath} />
 
-      <Modal
-        open={newOpen}
-        title={t("add.new")}
-        okText={t("modal.create")}
-        cancelText={t("modal.cancel")}
-        confirmLoading={creating}
-        onOk={submitNewProject}
-        onCancel={() => setNewOpen(false)}
-      >
-        <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 12 }}>
-          <label className="mono" style={{ fontSize: 12, color: "var(--dim)" }} htmlFor="rr-new-parent">
-            {t("new.parentLabel")}
-            <Input id="rr-new-parent" value={newParent} onChange={(e) => setNewParent(e.target.value)} placeholder="D:\\...\\Projects\\365" />
-          </label>
-          <label className="mono" style={{ fontSize: 12, color: "var(--dim)" }} htmlFor="rr-new-name">
-            {t("new.nameLabel")}
-            <Input
-              id="rr-new-name"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              onPressEnter={submitNewProject}
-              placeholder="028-my-thing"
-            />
-          </label>
-          <span className="mono" style={{ fontSize: 11, color: "var(--dim)" }}>
-            {t("new.hint")}
-          </span>
-        </div>
-      </Modal>
+      {project && (
+        <ProjectDialog
+          {...project}
+          pickDirectory={instance.canPickDirectory ? pickDirectory : undefined}
+          onClose={() => setProject(null)}
+          onCreated={projectCreated}
+        />
+      )}
 
       <Modal
-        open={cloneOpen}
-        title={t("add.clone")}
-        okText={t("modal.clone")}
-        cancelText={t("modal.cancel")}
-        confirmLoading={cloning}
-        onOk={submitClone}
-        onCancel={() => setCloneOpen(false)}
-      >
-        <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 12 }}>
-          <label className="mono" style={{ fontSize: 12, color: "var(--dim)" }} htmlFor="rr-clone-url">
-            {t("clone.urlLabel")}
-            <Input
-              id="rr-clone-url"
-              value={cloneUrl}
-              onChange={(e) => setCloneUrl(e.target.value)}
-              placeholder="https://github.com/user/repo.git"
-              autoFocus
-            />
-          </label>
-          <label className="mono" style={{ fontSize: 12, color: "var(--dim)" }} htmlFor="rr-clone-parent">
-            {t("clone.parentLabel")}
-            <Input id="rr-clone-parent" value={cloneParent} onChange={(e) => setCloneParent(e.target.value)} placeholder="D:\\...\\Projects" />
-          </label>
-          <span className="mono" style={{ fontSize: 11, color: "var(--dim)" }}>
-            {t("clone.hint")}
-          </span>
-        </div>
-      </Modal>
-
-      <Modal
+        centered
+        destroyOnHidden
+        rootClassName="rr-dialog"
         open={saveViewOpen}
+        closable={{ "aria-label": t("common.close") }}
+        okButtonProps={{ disabled: !newViewName.trim() }}
         title={t("saveview.title")}
         okText={t("modal.save")}
         cancelText={t("modal.cancel")}
-        onOk={() => {
-          const n = newViewName.trim()
-          if (!n) {
-            message.warning(t("msg.viewNameNeeded"))
-            return
-          }
-          saveCurrentView(n)
-          setSaveViewOpen(false)
-        }}
+        onOk={saveView}
         onCancel={() => setSaveViewOpen(false)}
       >
-        <div style={{ marginTop: 12 }}>
+        <div className="rr-form">
           <Input
             aria-label={t("saveview.title")}
             value={newViewName}
             onChange={(e) => setNewViewName(e.target.value)}
             placeholder={t("saveview.placeholder")}
+            onPressEnter={saveView}
             autoFocus
           />
-          <div className="mono" style={{ fontSize: 11, color: "var(--dim)", marginTop: 8 }}>
-            {t("saveview.hint")}
+          <div className="rr-target">
+            <span className="rr-hint">{t("saveview.hint")}</span>
+            <strong>{t("board.count", { n: visible.length })}</strong>
+            <div>{[filter.query, filter.group, ...(filter.tags ?? []), filter.severity && healthLabels[filter.severity],
+              attention && t(ATTENTION.find((a) => a.key === attention)!.labelKey)].filter(Boolean).join(" · ")}</div>
           </div>
           {viewName && (
-            <Button
-              danger
-              type="text"
-              size="small"
-              style={{ marginTop: 8, paddingLeft: 0 }}
-              onClick={() => {
+            <Popconfirm
+              title={t("saveview.delete", { name: viewName })}
+              okText={t("common.remove")}
+              okButtonProps={{ danger: true }}
+              cancelText={t("modal.cancel")}
+              onConfirm={() => {
                 deleteView(viewName)
                 setSaveViewOpen(false)
               }}
             >
-              {t("saveview.delete", { name: viewName })}
-            </Button>
+              <Button danger type="text" className="rr-remove-view">{t("saveview.delete", { name: viewName })}</Button>
+            </Popconfirm>
           )}
         </div>
       </Modal>

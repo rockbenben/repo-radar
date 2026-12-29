@@ -172,10 +172,44 @@ export function DetailPanel({
     }
   }
 
-  const pruneBranches = async () => {
+  const repoTarget = (
+    <div className="rr-target">
+      <strong><bdi>{repo.name}</bdi> · <bdi>{repo.branch ?? t("card.detached")}</bdi></strong>
+      <span className="rr-hint" dir="ltr">{repo.path}</span>
+    </div>
+  )
+
+  const confirmPrune = () => {
+    const names = repo.mergedBranches
+    modal.confirm({
+      centered: true,
+      className: "rr-confirm",
+      focusable: { autoFocusButton: "cancel" },
+      title: t("detail.cleanBranches", { n: names.length }),
+      content: (
+        <div className="rr-form">
+          {repoTarget}
+          <div className="rr-targets">
+            {names.map((name) => <div key={name}><bdi>{name}</bdi></div>)}
+          </div>
+        </div>
+      ),
+      okText: t("detail.pruneBtn", { n: names.length }),
+      okButtonProps: { danger: true },
+      cancelText: t("modal.cancel"),
+      onOk: () => pruneBranches(names),
+    })
+  }
+
+  const pruneBranches = async (names: string[]) => {
     setPruning(true)
     try {
-      const r = await fetch(`/api/repos/${repo.id}/prune-branches`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
+      const r = await fetch(`/api/repos/${repo.id}/prune-branches`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ names }),
+      })
+      if (!r.ok) throw new Error(`HTTP ${r.status}`)
       const data = (await r.json()) as { results: { name: string; ok: boolean; message: string }[] }
       const okCount = data.results.filter((x) => x.ok).length
       const failed = data.results.filter((x) => !x.ok)
@@ -251,7 +285,7 @@ export function DetailPanel({
   }
   const doCreateBranch = async () => {
     const name = newBranchName.trim()
-    if (name === "") return
+    if (name === "" || creatingBranch) return
     setCreatingBranch(true)
     const res = await postResult("branch", { name })
     if (res.ok) {
@@ -265,7 +299,9 @@ export function DetailPanel({
     }
     setCreatingBranch(false)
   }
+  const canDiscard = !discarding && changes > 0 && discardConfirm.trim().toLowerCase() === "discard"
   const doDiscard = async () => {
+    if (!canDiscard) return
     setDiscarding(true)
     const res = await postResult("discard")
     // 无论成败都关弹窗：破坏性操作已经执行过了，留着弹窗只会诱使用户再点一次
@@ -299,12 +335,18 @@ export function DetailPanel({
   }
   const dropStash = (s: StashEntry) => {
     modal.confirm({
+      centered: true,
+      className: "rr-confirm",
+      focusable: { autoFocusButton: "cancel" },
       title: t("stash.dropConfirmTitle", { n: 1 }),
       content: (
-        <>
-          <p>{t("stash.dropConfirmBody")}</p>
-          <div className="rr-stash-targets">{titleName} · {s.ref} · {cleanStashMessage(s.message)}</div>
-        </>
+        <div className="rr-form">
+          {repoTarget}
+          <div className="rr-targets">
+            <div><bdi>{s.ref}</bdi> · <bdi>{cleanStashMessage(s.message) || s.message}</bdi></div>
+          </div>
+          <div className="rr-warning">{t("stash.dropConfirmBody")}</div>
+        </div>
       ),
       okText: t("stash.dropConfirmOk"),
       okButtonProps: { danger: true },
@@ -689,7 +731,7 @@ export function DetailPanel({
                     ⎇ {b} <span style={{ color: "var(--dim)" }}>· {t("detail.branchMerged")}</span>
                   </div>
                 ))}
-                <Button size="small" danger loading={pruning} style={{ marginTop: 8 }} onClick={pruneBranches}>
+                <Button size="small" danger loading={pruning} style={{ marginTop: 8 }} onClick={confirmPrune}>
                   {t("detail.pruneBtn", { n: repo.mergedBranches.length })}
                 </Button>
               </section>
@@ -834,44 +876,72 @@ export function DetailPanel({
 
       <Modal
         open={newBranchOpen}
+        centered
+        destroyOnHidden
+        rootClassName="rr-dialog"
+        closable={creatingBranch ? false : { "aria-label": t("common.close") }}
         title={t("detail.newBranchTitle")}
         okText={t("detail.newBranch")}
         cancelText={t("modal.cancel")}
         confirmLoading={creatingBranch}
-        okButtonProps={{ disabled: newBranchName.trim() === "" }}
+        okButtonProps={{ disabled: creatingBranch || newBranchName.trim() === "" }}
+        cancelButtonProps={{ disabled: creatingBranch }}
         onOk={doCreateBranch}
-        onCancel={() => setNewBranchOpen(false)}
+        onCancel={() => {
+          if (!creatingBranch) setNewBranchOpen(false)
+        }}
       >
-        <Input
-          autoFocus
-          value={newBranchName}
-          onChange={(e) => setNewBranchName(e.target.value)}
-          onPressEnter={doCreateBranch}
-          placeholder={t("detail.newBranchPlaceholder")}
-          style={{ marginTop: 12 }}
-        />
+        <div className="rr-form">
+          {repoTarget}
+          <label className="rr-field" htmlFor="rr-branch-name">
+            {t("detail.newBranch")}
+            <Input
+              id="rr-branch-name"
+              autoFocus
+              dir="ltr"
+              disabled={creatingBranch}
+              value={newBranchName}
+              onChange={(e) => setNewBranchName(e.target.value)}
+              onPressEnter={doCreateBranch}
+              placeholder={t("detail.newBranchPlaceholder")}
+            />
+          </label>
+        </div>
       </Modal>
 
       <Modal
         open={discardOpen}
-        title={<span style={{ color: "var(--crit)" }}>{t("detail.discardTitle")}</span>}
+        centered
+        destroyOnHidden
+        rootClassName="rr-dialog"
+        closable={discarding ? false : { "aria-label": t("common.close") }}
+        title={t("detail.discardTitle")}
         okText={t("detail.discard")}
         cancelText={t("modal.cancel")}
         confirmLoading={discarding}
-        okButtonProps={{ danger: true, disabled: discardConfirm.trim().toLowerCase() !== "discard" }}
+        okButtonProps={{ danger: true, disabled: !canDiscard }}
+        cancelButtonProps={{ disabled: discarding }}
         onOk={doDiscard}
         onCancel={() => {
+          if (discarding) return
           setDiscardOpen(false)
           setDiscardConfirm("")
         }}
       >
-        <div style={{ marginTop: 12, fontSize: 13, lineHeight: 1.6 }}>
-          {t("detail.discardBody", { n: changes })}
+        <div className="rr-form">
+          {repoTarget}
+          <label className="rr-warning" htmlFor="rr-confirm-discard">
+            {t("detail.discardBody", { n: changes })}
+          </label>
           <Input
-            style={{ marginTop: 10 }}
+            id="rr-confirm-discard"
+            autoFocus
+            autoComplete="off"
+            dir="ltr"
+            disabled={discarding}
             value={discardConfirm}
             onChange={(e) => setDiscardConfirm(e.target.value)}
-            onPressEnter={() => discardConfirm.trim().toLowerCase() === "discard" && doDiscard()}
+            onPressEnter={doDiscard}
             placeholder="discard"
           />
         </div>

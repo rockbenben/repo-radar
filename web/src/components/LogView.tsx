@@ -27,6 +27,7 @@ export function LogView({ log, onClear }: { log: LogEntry[]; onClear: () => void
         {log.length > 0 && (
           <Popconfirm
             title={t("log.confirmClear")}
+            description={`${t("log.title")} · ${log.length}`}
             okText={t("log.clear")}
             okButtonProps={{ danger: true }}
             cancelText={t("modal.cancel")}

@@ -83,16 +83,19 @@ export function StashView({ repoId, onLog }: { repoId?: string; onLog: (ok: bool
   const confirmDrop = (items: DropItem[]) => {
     if (items.length === 0) return
     modal.confirm({
+      className: "rr-confirm",
+      centered: true,
+      focusable: { autoFocusButton: "cancel" },
       title: t("stash.dropConfirmTitle", { n: items.length }),
       content: (
-        <>
-          <p>{t("stash.dropConfirmBody")}</p>
-          <div className="rr-stash-targets">
+        <div className="rr-form">
+          <div className="rr-targets">
             {items.map((item) => (
               <div key={`${item.repoId}:${item.ref}`}>{item.name} · {item.ref}</div>
             ))}
           </div>
-        </>
+          <div className="rr-warning">{t("stash.dropConfirmBody")}</div>
+        </div>
       ),
       okText: t("stash.dropConfirmOk"),
       okButtonProps: { danger: true },
