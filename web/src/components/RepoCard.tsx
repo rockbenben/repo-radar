@@ -1,48 +1,35 @@
-import { Card, Checkbox, Dropdown, Popover } from "antd"
-import { type MouseEvent, memo, useEffect, useState } from "react"
+import { Button, Card, Checkbox, Dropdown, Popover } from "antd"
+import { type MouseEvent, memo, useState } from "react"
 import { gt, useT } from "../i18n"
 import { errText } from "../lib/errText"
 import { repoSeverity, severityClass } from "../lib/filter"
 import { healthMessage } from "../lib/healthText"
 import { isSideBranch, langColor, remoteWeb } from "../lib/meta"
 import { relativeTime } from "../lib/time"
-import type { CommitInfo, HealthIssue, RepoDetail, RepoStatus } from "../types"
+import type { HealthIssue, RepoDetail, RepoStatus } from "../types"
+import { StatePanel } from "./StatePanel"
+import { usePanelData } from "./usePanelData"
 
 // 按需预览最近提交，不用打开详情弹窗。
 function CommitPreview({ repoId, changes }: { repoId: string; changes: number }) {
   const t = useT()
   const [open, setOpen] = useState(false)
-  const [commits, setCommits] = useState<CommitInfo[] | null>(null)
-  // 每次打开都重取。拉过一次就不再拉的话，卡片其余部分（改动数、领先落后）跟着 repo:updated
-  // 实时走，这份提交列表却停在**第一次点开**那一刻——之后在这个仓库里提交多少次，
-  // 预览里都还是那几条旧提交，而它就贴在实时数字旁边
-  useEffect(() => {
-    if (!open) return
-    let cancelled = false
-    setCommits(null) // 先回到「加载中」：宁可空一下，也别把旧列表当成新的展示
-    fetch(`/api/repos/${repoId}/detail?basic=1`) // 只要最近提交，跳过 stash/分支重活
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: RepoDetail | null) => {
-        if (!cancelled) setCommits(d?.recentCommits ?? [])
-      })
-      .catch(() => {
-        if (!cancelled) setCommits([])
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [open, repoId])
+  const { result, retry } = usePanelData<RepoDetail>(open ? `/api/repos/${repoId}/detail?basic=1` : null)
   // biome-ignore-start lint/a11y/noStaticElementInteractions: onClick 只为挡冒泡——预览浮层里点任何
   // 东西都不该顺手打开详情面板；浮层自身无操作语义，可交互控件都在其内部各行
   const content = (
     <div className="rr-preview" role="presentation" onClick={(e) => e.stopPropagation()}>
       {changes > 0 && <div className="ch">{t("preview.dirty", { n: changes })}</div>}
-      {commits === null ? (
-        <div className="dim">{t("preview.loading")}</div>
-      ) : commits.length === 0 ? (
+      {result.status === "loading" ? (
+        <StatePanel compact kind="loading" title={t("preview.loading")} />
+      ) : result.status === "error" ? (
+        <StatePanel compact kind="error" title={t("detail.readFail", { err: result.error })}>
+          <Button size="small" onClick={retry}>{t("common.retry")}</Button>
+        </StatePanel>
+      ) : result.data.recentCommits.length === 0 ? (
         <div className="dim">{t("preview.empty")}</div>
       ) : (
-        commits.map((c) => (
+        result.data.recentCommits.map((c) => (
           <div key={c.hash} className="row">
             <span className="t">{relativeTime(c.date)}</span>
             <span className="m">{c.message}</span>

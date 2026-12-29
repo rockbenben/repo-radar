@@ -2,6 +2,7 @@ import { App as AntdApp, Button, Input } from "antd"
 import { useEffect, useRef, useState } from "react"
 import { useT } from "../i18n"
 import { dirName, loadScanConfig, type OpenCommands } from "../lib/scanConfig"
+import { StatePanel } from "./StatePanel"
 
 const EMPTY_OPEN: OpenCommands = { editor: "", terminal: "", explorer: "" }
 // 三个「打开方式」命令的行序与文案键；标签复用卡片上那三颗按钮的文案，不新造一套说法
@@ -29,7 +30,7 @@ export function ScanConfigEditor({
 }: {
   open: boolean
   // 不在这一栏时只是藏起来、不卸载：切到别的栏再切回来，敲了一半还没保存的路径必须还在。
-  // 条件挂载会把它连同 loaded/loadFailed 一起丢掉，用户看到的是自己刚输入的东西凭空消失
+  // 条件挂载会把它连同 loadState 一起丢掉，用户看到的是自己刚输入的东西凭空消失
   hidden?: boolean
   onClose: () => void
   onSaved: () => void
@@ -39,11 +40,6 @@ export function ScanConfigEditor({
 }) {
   const t = useT()
   const { message } = AntdApp.useApp()
-  // t 由 I18nProvider 的 useMemo 在语言变化时重建（见 web/src/i18n/index.tsx），
-  // message 也可能不是稳定引用——两者都不该出现在下面加载 effect 的依赖数组里：
-  // 之前 t 在依赖数组里，切换界面语言会让这个 effect 重跑，而它第一件事就是 setRoots([])，
-  // 用户在对话框里敲了一半、还没保存的扫描目录会被无声清空。改用 ref 持有最新值，
-  // effect 内部读 ref，只由 open/reloadTick 决定要不要重新加载
   const tRef = useRef(t)
   tRef.current = t
   const messageRef = useRef(message)
@@ -56,10 +52,8 @@ export function ScanConfigEditor({
   const [saving, setSaving] = useState(false)
   // 现有配置加载成功前禁止保存：加载失败时列表是空的，此时保存会用「只有新输入那一条」的
   // roots 整体覆盖配置，把用户已有的扫描目录全部静默抹掉（excludes、open 同理）
-  const [loaded, setLoaded] = useState(false)
-  // 这次打开是否加载失败——单独于 loaded 之外：loaded=false 只表示「还不能保存」，
-  // 不足以让界面区分「正在加载」和「加载失败、别再干等了」这两种要展示不同文案的状态
-  const [loadFailed, setLoadFailed] = useState(false)
+  const [loadState, setLoadState] = useState<"loading" | "ready" | { error: string }>("loading")
+  const loaded = loadState === "ready"
   // 点「重试」时自增，加进下面 effect 的依赖数组触发重新加载；不复用 open（它这次打开期间不变）
   const [reloadTick, setReloadTick] = useState(0)
 
@@ -75,8 +69,7 @@ export function ScanConfigEditor({
     setOpenCmds(EMPTY_OPEN)
     setInput("")
     setExInput("")
-    setLoaded(false)
-    setLoadFailed(false)
+    setLoadState("loading")
     // cancelled 防止「快速关闭又重新打开」导致的乱序响应覆盖当前状态：没有它的话，第一次打开
     // 触发的 fetch 如果比第二次打开的 fetch 更晚回来，会用第一次（此刻已经过期）的结果
     // 覆盖第二次打开正确加载到的 roots/loaded，而这忠实反映的是已经关闭的那次弹窗的状态
@@ -87,17 +80,14 @@ export function ScanConfigEditor({
         setRoots(res.roots)
         setExcludes(res.excludes)
         setOpenCmds(res.open)
-        setLoaded(true)
+        setLoadState("ready")
       } else {
-        setLoadFailed(true)
-        messageRef.current.error(tRef.current("msg.loadError", { err: res.message }))
+        setLoadState({ error: res.message })
       }
     })
     return () => {
       cancelled = true
     }
-    // 故意不把 t/message 放进依赖数组——见上面 tRef/messageRef 的注释：这个 effect 只该在
-    // 弹窗开关或点了「重试」时重新加载，语言切换不该触发它
   }, [open, reloadTick])
   // biome-ignore-end lint/correctness/useExhaustiveDependencies: 重试心跳豁免块结束
 
@@ -128,11 +118,10 @@ export function ScanConfigEditor({
       setInput("")
       setExcludes(nextEx)
       setExInput("")
-      setLoaded(true)
       onClose()
       onSaved() // 保存即重扫：改了 roots/excludes 后看板必须立刻对上（open 不需要，但一起重扫无害）
     } catch (err) {
-      message.error(String(err))
+      message.error(`${t("msg.saveFail")} · ${String(err)}`)
     } finally {
       setSaving(false)
     }
@@ -208,15 +197,12 @@ export function ScanConfigEditor({
   return (
     <div className="rr-scancfg" hidden={hidden}>
       <div className="rr-scancfg-fields">
-        {loadFailed ? (
-          <div className="rr-roots-list">
-            <div className="rr-roots-none">
-              {t("roots.loadFailed")}{" "}
-              <Button size="small" type="link" onClick={() => setReloadTick((v) => v + 1)}>
-                {t("common.retry")}
-              </Button>
-            </div>
-          </div>
+        {loadState === "loading" ? (
+          <StatePanel kind="loading" compact title={t("common.loading")} />
+        ) : loadState !== "ready" ? (
+          <StatePanel kind="error" compact title={t("roots.loadFailed")} detail={loadState.error}>
+            <Button type="primary" onClick={() => setReloadTick((v) => v + 1)}>{t("common.retry")}</Button>
+          </StatePanel>
         ) : (
           <>
             <div className="rr-sect first">{t("roots.title")}</div>

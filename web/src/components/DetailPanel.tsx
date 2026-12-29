@@ -8,15 +8,16 @@ import { healthMessage } from "../lib/healthText"
 import { cleanStashMessage, isSideBranch, langColor, remoteWeb } from "../lib/meta"
 import { runStashApplyPop } from "../lib/stash"
 import { relativeTime } from "../lib/time"
-import type { CommitResult, GithubStatus, HeatmapDay, HeatmapResponse, RepoDetail, RepoDiff, RepoStatus, StashEntry } from "../types"
+import type { CommitResult, GithubStatus, HeatmapResponse, RepoDetail, RepoDiff, RepoStatus, StashEntry } from "../types"
 import { DiffLines } from "./DiffLines"
 import { Heatmap } from "./Heatmap"
 import { StashActions } from "./StashActions"
+import { StatePanel } from "./StatePanel"
+import { usePanelData } from "./usePanelData"
 import { useStashDiff } from "./useStashDiff"
 
 const NEW_BRANCH = " new-branch" // 分支下拉里「新建分支」选项的哨兵值（不会与真实分支名撞）
 
-const EMPTY_DETAIL: RepoDetail = { recentCommits: [], stashes: [], branches: [], remoteBranches: [] }
 // 变更端点 { result } 的归一形状。code 是服务端的稳定枚举（见 git.ts 的 CommitCode / DiscardCode）：
 // 按语言组装文案要靠它，message 是中文原文，只作日志与兜底
 type MutRes = { ok: boolean; message: string; code?: string; empty?: boolean }
@@ -58,7 +59,8 @@ export function DetailPanel({
   const [discarding, setDiscarding] = useState(false)
   const [stashBusy, setStashBusy] = useState<string | null>(null) // 正在处理的 stash sha
   const { view: viewStashDiffModal, node: stashDiffNode } = useStashDiff(t, 780)
-  const [heat, setHeat] = useState<HeatmapDay[] | null>(null)
+  const { result: heat, retry: retryHeat } = usePanelData<HeatmapResponse>(`/api/stats/heatmap?days=182&repoId=${repo.id}`)
+  const [detailFailed, setDetailFailed] = useState(false)
   const [tagInput, setTagInput] = useState("")
   const [groupInput, setGroupInput] = useState(repo.group)
   const [noteInput, setNoteInput] = useState(repo.note ?? "")
@@ -235,6 +237,7 @@ export function DetailPanel({
   // stash/分支等处理后重取详情；重取失败就保留现有列表，别把有效数据整片抹成空
   const refreshDetail = async () => {
     const d = await fetchDetail()
+    setDetailFailed(!d)
     if (d) setDetail(d)
   }
   // 变更请求统一收发：POST /api/repos/:id/<path>，把 { result } / { error } / 网络异常归一成 MutRes，绝不抛
@@ -396,7 +399,7 @@ export function DetailPanel({
   useEffect(() => {
     let cancelled = false
     setDetail(null)
-    setHeat(null)
+    setDetailFailed(false)
     setTagInput("")
     setGroupInput(repo.group)
     setNoteInput(repo.note ?? "")
@@ -405,17 +408,11 @@ export function DetailPanel({
     setPushToo(false)
     setGh(null)
     fetchDetail().then((d) => {
-      // 首次加载失败退化为空态（而非一直转圈）；后续动作重取失败才保留旧数据
-      if (!cancelled) setDetail(d ?? EMPTY_DETAIL)
+      if (!cancelled) {
+        setDetail(d)
+        setDetailFailed(!d)
+      }
     })
-    fetch(`/api/stats/heatmap?days=182&repoId=${repo.id}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: HeatmapResponse | null) => {
-        if (!cancelled) setHeat(d ? d.days : [])
-      })
-      .catch(() => {
-        if (!cancelled) setHeat([])
-      })
     return () => {
       cancelled = true
     }
@@ -784,10 +781,15 @@ export function DetailPanel({
             )}
             <section>
               <h3>{t("detail.recentCommits")}</h3>
+              {detailFailed && (
+                <StatePanel compact kind="error" title={t("detail.queryFail")}>
+                  <Button onClick={() => { setDetailFailed(false); void refreshDetail() }}>{t("common.retry")}</Button>
+                </StatePanel>
+              )}
               {detail === null ? (
-                <div className="issue info">{t("detail.loading")}</div>
+                !detailFailed && <StatePanel compact kind="loading" title={t("detail.loading")} />
               ) : detail.recentCommits.length === 0 ? (
-                <div className="issue info">{t("detail.emptyRepo")}</div>
+                <StatePanel compact kind="empty" title={t("detail.emptyRepo")} />
               ) : (
                 detail.recentCommits.map((c) => (
                   <div key={c.hash} className="commit">
@@ -798,7 +800,13 @@ export function DetailPanel({
             </section>
             <section>
               <h3>{t("detail.heatmap")}</h3>
-              {heat === null ? <div className="issue info">{t("detail.loading")}</div> : <Heatmap days={heat} weeks={26} legend fill />}
+              {heat.status === "loading" ? (
+                <StatePanel compact kind="loading" title={t("detail.loading")} />
+              ) : heat.status === "error" ? (
+                <StatePanel compact kind="error" title={t("detail.readFail", { err: heat.error })}>
+                  <Button onClick={retryHeat}>{t("common.retry")}</Button>
+                </StatePanel>
+              ) : <Heatmap days={heat.data.days} weeks={26} legend fill />}
             </section>
             {repo.remotes.length > 0 && (
               <section>
@@ -824,11 +832,13 @@ export function DetailPanel({
                     {t("detail.queryGithub")}
                   </Button>
                 ) : gh === "loading" ? (
-                  <div className="issue info">{t("detail.querying")}</div>
+                  <StatePanel compact kind="loading" title={t("detail.querying")} />
                 ) : !gh.ok ? (
                   /* 服务端只回**错误码**（没装 gh / 没登录 / 查询失败），文案按当前语言渲染；
                      gh 的英文原文留在服务端日志，不再原样摊给用户 */
-                  <div className="issue warn">{errText(t, gh.error) || t("detail.queryFail")}</div>
+                  <StatePanel compact kind="error" title={errText(t, gh.error) || t("detail.queryFail")}>
+                    <Button onClick={loadGithub}>{t("common.retry")}</Button>
+                  </StatePanel>
                 ) : (
                   <>
                     {/* 截断时显示「100+」：gh 有抓取上限，「100」与「恰好 100 个」不能长得一样 */}

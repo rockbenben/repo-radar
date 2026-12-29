@@ -1,11 +1,12 @@
 import { App as AntdApp, Button, Checkbox } from "antd"
 import { useEffect, useMemo, useState } from "react"
-import { gt, useT } from "../i18n"
+import { useT } from "../i18n"
 import { cleanStashMessage } from "../lib/meta"
 import { runStashApplyPop } from "../lib/stash"
 import { relativeTime } from "../lib/time"
 import type { RepoStashes, StashEntry, StashesResponse } from "../types"
 import { StashActions } from "./StashActions"
+import { StatePanel } from "./StatePanel"
 import { useStashDiff } from "./useStashDiff"
 
 const JSON_HEADERS = { "content-type": "application/json" }
@@ -37,7 +38,7 @@ export function StashView({ repoId, onLog }: { repoId?: string; onLog: (ok: bool
         return next.size === prev.size ? prev : next
       })
     } catch (err) {
-      setError(gt("stash.loadFail", { err: String(err) }))
+      setError(String(err))
     }
   }
   // 仅挂载时取一次；后续动作各自 await load() 刷新
@@ -140,13 +141,12 @@ export function StashView({ repoId, onLog }: { repoId?: string; onLog: (ok: bool
     )
 
   const failure = error && (
-    <div className="rr-stash-error" role="alert">
-      {error}
-      <Button loading={busy} onClick={retry}>{t("common.retry")}</Button>
-    </div>
+    <StatePanel kind="error" compact={data !== null} title={t("stash.loadFail", { err: error })}>
+      <Button type="primary" loading={busy} onClick={retry}>{t("common.retry")}</Button>
+    </StatePanel>
   )
-  if (data === null) return failure || <div className="rr-empty">{t("stash.loading")}</div>
-  if (allKeys.length === 0) return <div className="rr-empty">{t("stash.empty")}</div>
+  if (data === null) return failure || <StatePanel kind="loading" title={t("stash.loading")} />
+  if (allKeys.length === 0) return failure || <StatePanel kind="empty" title={t("stash.empty")} />
 
   const locked = busy || error !== null
   return (

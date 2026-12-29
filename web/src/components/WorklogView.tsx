@@ -1,9 +1,10 @@
 import { App as AntdApp, Button, Segmented, Select } from "antd"
 import { useEffect, useMemo, useRef, useState } from "react"
-import { gt, useT } from "../i18n"
+import { useT } from "../i18n"
 import { pref, savePref } from "../lib/prefs"
 import { ymd } from "../lib/time"
 import type { WorklogCommit, WorklogResponse } from "../types"
+import { StatePanel } from "./StatePanel"
 
 const ALL = "" // 提交人筛选：空串 = 全部
 
@@ -90,7 +91,7 @@ export function WorklogView({ lastScanAt, onOpenRepo, onOpenExport }: {
           setAuthor(m?.email ?? ALL) // 默认「只看我」；拿不到 git 身份则退回「全部」
         }
       })
-      .catch((err) => !cancelled && setError(gt("worklog.loadFail", { err: String(err) })))
+      .catch((err) => !cancelled && setError(String(err)))
     return () => {
       cancelled = true
     }
@@ -198,23 +199,23 @@ export function WorklogView({ lastScanAt, onOpenRepo, onOpenExport }: {
         />
       </div>
 
-      {failed.length > 0 && <div className="rr-wl-warn">⚠ {t("worklog.partial", { n: failed.length, names: failed.join("、") })}</div>}
-      {error ? (
-        <div className="rr-empty err">
-          {error}
+      {failed.length > 0 && (
+        <StatePanel kind="error" compact={!!data?.length} title={t("worklog.partial", { n: failed.length, names: failed.join(", ") })}>
           <Button onClick={() => setReload((n) => n + 1)}>{t("common.retry")}</Button>
-        </div>
+        </StatePanel>
+      )}
+      {error ? (
+        <StatePanel kind="error" title={t("worklog.loadFail", { err: error })}>
+          <Button type="primary" onClick={() => setReload((n) => n + 1)}>{t("common.retry")}</Button>
+        </StatePanel>
       ) : data === null ? (
-        <div className="rr-empty">{t("worklog.loading")}</div>
+        <StatePanel kind="loading" title={t("worklog.loading")} />
+      ) : data.length === 0 ? (
+        failed.length === 0 && <StatePanel kind="empty" title={t("worklog.empty")} />
       ) : shown.length === 0 ? (
-        <div className="rr-empty">
-          {author !== ALL && data.length > 0 ? (
-            <>
-              {t("worklog.emptyFiltered", { all: t("worklog.authorAll") })}
-              <Button onClick={() => setAuthor(ALL)}>{t("worklog.authorAll")}</Button>
-            </>
-          ) : t("worklog.empty")}
-        </div>
+        <StatePanel kind="search" title={t("worklog.emptyFiltered", { all: t("worklog.authorAll") })}>
+          <Button onClick={() => setAuthor(ALL)}>{t("worklog.authorAll")}</Button>
+        </StatePanel>
       ) : (
         groups.map(([day, cs]) => (
           <section key={day} className="rr-wl-day">

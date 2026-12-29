@@ -283,7 +283,7 @@ it("previews a clone destination and submits the parent directory separately", a
   fireEvent.click(clone)
   await dialog.findByRole("alert")
   expect(dialog.getByDisplayValue(url)).toBeTruthy()
-  fireEvent.click(clone)
+  fireEvent.submit(dialog.getByDisplayValue(url).closest("form")!)
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   expect(vi.mocked(fetch).mock.calls.filter(([path]) => path === "/api/clone")).toHaveLength(2)
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/clone", expect.objectContaining({
@@ -310,4 +310,45 @@ it("includes hidden selections in review and previews commands on Enter", async 
   const calls = vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/exec")
   expect(calls).toHaveLength(1)
   expect(JSON.parse(String(calls[0][1]?.body))).toEqual({ command: "git status", repoIds: ["r1", "r2"], dryRun: true })
+})
+
+it("keeps the first folder on save failure and merges it with newly configured roots on retry", async () => {
+  stubFetch([])
+  const fallback = fetch
+  const writes: unknown[] = []
+  let roots: string[] = []
+  vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+    if (url !== "/api/config") return fallback(url, init)
+    if (init?.method === "PUT") {
+      const patch = JSON.parse(String(init.body))
+      writes.push(patch)
+      if (writes.length === 1) return new Response(null, { status: 503 })
+      roots = patch.roots
+    }
+    return json({ ...CONFIG, roots })
+  })
+  render(<Harness />)
+  const input = await screen.findByLabelText("扫描目录")
+  fireEvent.change(input, { target: { value: "  D:/work  " } })
+  const save = screen.getByRole("button", { name: "保存并重新扫描" })
+  fireEvent.click(save)
+  await screen.findByText(/HTTP 503/)
+  expect((input as HTMLInputElement).value).toBe("  D:/work  ")
+  roots = ["D:/other"]
+  fireEvent.submit(input.closest("form")!)
+  await screen.findByText("未发现 Git 仓库")
+  expect(writes).toEqual([{ roots: ["D:/work"] }, { roots: ["D:/other", "D:/work"] }])
+})
+
+it("retains the last scan on error and offers an inline retry", async () => {
+  stubFetch([repo({})])
+  render(<Harness />)
+  await screen.findByRole("checkbox", { name: "demo" })
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 503 }))
+  fireEvent.click(await screen.findByRole("button", { name: "重新扫描" }))
+  await screen.findByText("扫描失败")
+  expect(screen.getByRole("checkbox", { name: "demo" })).toBeTruthy()
+  fireEvent.click(screen.getByRole("button", { name: /重\s*试/ }))
+  await screen.findByText("扫描完成，共 1 个仓库")
+  expect(screen.queryByText("扫描失败")).toBeNull()
 })

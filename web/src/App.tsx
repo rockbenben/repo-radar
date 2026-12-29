@@ -12,7 +12,9 @@ import { ScanConfigEditor } from "./components/ScanConfigEditor"
 import { ScopeMark } from "./components/ScopeMark"
 import { SelIcon } from "./components/SelIcon"
 import { StashView } from "./components/StashView"
+import { StatePanel } from "./components/StatePanel"
 import { StatsView } from "./components/StatsView"
+import { Welcome } from "./components/Welcome"
 import { WorklogExportStatusPanel } from "./components/WorklogExportStatus"
 import { WorklogView } from "./components/WorklogView"
 import { LANGS, useI18n } from "./i18n"
@@ -340,18 +342,19 @@ export default function App({
 
   // useCallback 而非函数声明：WS effect 把它列进依赖，身份必须稳定，否则每轮渲染重连
   const rescan = useCallback(async () => {
+    setLoadError(null)
     setScanning(true)
     try {
       const res = await fetch("/api/scan", { method: "POST" })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      setLoadError(null)
       const data = (await res.json()) as RepoStatus[]
       applyScanResult(data)
       // HTTP 与 WebSocket 用同一个扫描时刻，两个视图对同一轮只刷新一次。
       setLastScanAt(res.headers.get("X-Repo-Radar-Scan-At") ?? new Date().toISOString())
+      return data.length
     } catch (err) {
       // tRef 而不是 t：稳定身份不能捕获当轮渲染的翻译闭包
-      setLoadError(tRef.current("msg.loadError", { err: String(err) }))
+      setLoadError(err instanceof Error ? err.message : String(err))
       addLog(false, tRef.current("msg.scanFail", { err: String(err) }))
     } finally {
       setScanning(false)
@@ -677,7 +680,10 @@ export default function App({
     [],
   )
   // 卡片专用的稳定回调（配合 RepoCard 的 memo，避免每次渲染换新函数使 memo 失效）
-  const toggleFavorite = useCallback((id: string, next: boolean) => patchMeta(id, { favorite: next }), [patchMeta])
+  const saveMeta = useCallback(async (id: string, patch: Parameters<typeof patchMeta>[1]) => {
+    if (!await patchMeta(id, patch)) message.error(tRef.current("msg.saveFail"))
+  }, [patchMeta, message])
+  const toggleFavorite = useCallback((id: string, next: boolean) => saveMeta(id, { favorite: next }), [saveMeta])
   const quickFilter = useCallback((term: string) => setFilter((f) => ({ ...f, query: term })), [])
   const filterTag = useCallback(
     (tag: string) => setFilter((f) => ({ ...f, tags: (f.tags ?? []).includes(tag) ? f.tags : [...(f.tags ?? []), tag] })),
@@ -1133,6 +1139,23 @@ export default function App({
     setViewName(null)
   }
 
+  const area = resolveEmptyArea({ loadError, scanning, hasRoots, reposCount: repos.length })
+  const scanLabel = scanProgress ? t("bar.scanProgress", { done: scanProgress.scanned, total: scanProgress.total }) : t("bar.scanning")
+  const scanNow = async () => {
+    const count = await rescan()
+    if (count !== undefined) message.success(tRef.current("scan.complete", { n: count }))
+  }
+  const scanSettingsSaved = () => {
+    retryConfigStatus()
+    void scanNow()
+  }
+  const scanError = loadError !== null && (
+    <StatePanel kind="error" compact={repos.length > 0 || view !== "board" || showStash}
+      title={t("scan.failed")} detail={t("msg.loadError", { err: loadError })}>
+      <Button type="primary" onClick={hasRoots === "unknown" ? scanSettingsSaved : scanNow}>{t("common.retry")}</Button>
+      <Button onClick={openScanSettings}>{t("scan.title")}</Button>
+    </StatePanel>
+  )
   const showOverview = view === "board" && !showStash && !showArchived && active.length > 0
   const scanTime = lastScanAt && (
     <p className="rr-scan-time" title={new Date(lastScanAt).toLocaleString(lang, { hour12: false })}>
@@ -1209,10 +1232,12 @@ export default function App({
             />
           )}
           <div className="rr-bar-status">
-            {!showOverview && scanTime}
-            <Button loading={scanning} onClick={rescan} disabled={!hasRoots} title={hasRoots ? undefined : t("empty.welcomeCta")}>
-              {scanning ? (scanProgress ? t("bar.scanProgress", { done: scanProgress.scanned, total: scanProgress.total }) : t("bar.scanning")) : t("bar.rescan")}
-            </Button>
+            {!showOverview && hasRoots === true && scanTime}
+            {(hasRoots === true || repos.length > 0) && (
+              <Button loading={scanning} onClick={scanNow}>
+                {scanning ? scanLabel : t("bar.rescan")}
+              </Button>
+            )}
             <Dropdown
               trigger={["click"]}
               autoFocus
@@ -1610,20 +1635,16 @@ export default function App({
               hidden={settingsTab !== "scan"}
               onClose={() => setSettingsOpen(false)}
               pickDirectory={instance.canPickDirectory ? pickDirectory : undefined}
-              onSaved={() => {
-                void rescan()
-                // 保存后同步「是否已配置扫描来源」，欢迎页/空状态的分流才不会用旧值；
-                // 复用 loadConfigStatus 而不是另抄一份 fetch——两处对 hasRoots 的写入必须走同一套判定
-                void loadConfigStatus()
-              }}
+              onSaved={scanSettingsSaved}
             />
           </div>
         </Modal>
       </header>
 
+      {(view !== "board" || showStash) && scanError}
       {batch && (
-        <div className="rr-annun" role="status">
-          {!batch.finished && <progress max={Math.max(1, batch.total)} value={batch.done} />}
+        <div className={`rr-annun ${!batch.finished ? "pending" : failed.length ? "fail" : "ok"}`} role="status">
+          {!batch.finished && <progress aria-label={batch.action} max={Math.max(1, batch.total)} value={batch.done} />}
           <span className={batch.finished ? failed.length ? "fail" : "ok" : ""}>
             {batchBannerText(batch, failed)}
           </span>
@@ -1731,16 +1752,32 @@ export default function App({
             </div>
           )}
           <div className="rr-workspace">
-            <div className="rr-board-head">
-              <h1>
-                {showArchived ? t("annun.archivedView", { n: visible.length }) : t("board.repositories")}
-                {!showArchived && repos.length > 0 && <span aria-live="polite">{t("board.count", { n: visible.length })}</span>}
-              </h1>
-              <div className="rr-board-links">
-                {stashLink}
-                {archiveLink}
+            {area !== "welcome" && (
+              <div className="rr-board-head">
+                <h1>
+                  {showArchived ? t("annun.archivedView", { n: visible.length }) : t("board.repositories")}
+                  {!showArchived && repos.length > 0 && <span aria-live="polite">{t("board.count", { n: visible.length })}</span>}
+                </h1>
+                <div className="rr-board-links">
+                  {stashLink}
+                  {(base.length > 0 || area !== "list") && archiveLink}
+                </div>
               </div>
-            </div>
+            )}
+            {scanError}
+            {area === "welcome" && (
+              <Welcome pickDirectory={instance.canPickDirectory ? pickDirectory : undefined} onSettings={openScanSettings}
+                onSaved={() => { clearFilters(); setShowArchived(false); scanSettingsSaved() }} />
+            )}
+            {area === "configError" && (
+              <StatePanel kind="error" title={t("empty.configErrorTitle")} detail={t("empty.configErrorHint")}>
+                <Button type="primary" onClick={retryConfigStatus}>{t("common.retry")}</Button>
+                <Button onClick={openScanSettings}>{t("scan.title")}</Button>
+              </StatePanel>
+            )}
+            {(area === "loading" || (scanning && visible.length === 0)) && (
+              <StatePanel kind="loading" title={scanning ? scanLabel : t("common.loading")} progress={scanning ? scanProgress : null} />
+            )}
             {repos.length > 0 && (
               <div className="rr-board-tools">
                 <div className="rr-search-group">
@@ -1873,7 +1910,7 @@ export default function App({
                     <Tooltip key={a.key} title={t(a.tipKey)} trigger={["hover", "focus"]}>{button}</Tooltip>
                   ) : button
                 })}
-                {hasFilters && <Button type="text" onClick={clearFilters}>{t("board.clearFilters")}</Button>}
+                {hasFilters && visible.length > 0 && <Button type="text" onClick={clearFilters}>{t("board.clearFilters")}</Button>}
               </div>
             )}
             {((attention && LAMP_OP[attention] && visible.length > 0) || selected.size > 0) && (
@@ -1904,7 +1941,23 @@ export default function App({
                 </div>
               )
             })()}
-            {sections === null ? (
+            {area === "list" && visible.length === 0 && (
+              repos.length === 0 ? (
+                <StatePanel kind="empty" title={t("scan.none")} detail={t("empty.noRepos", { roots: scanRoots.join(" · ") })}>
+                  <Button type="primary" onClick={openScanSettings}>{t("empty.editScanRoots")}</Button>
+                  <Button onClick={scanNow}>{t("bar.rescan")}</Button>
+                </StatePanel>
+              ) : base.length === 0 ? (
+                <StatePanel kind="empty" title={showArchived ? t("empty.noArchived") : t("empty.allArchived")}>
+                  {archiveLink}
+                </StatePanel>
+              ) : (
+                <StatePanel kind="search" title={t("empty.noMatch")} detail={filter.query}>
+                  <Button onClick={clearFilters}>{t("board.clearFilters")}</Button>
+                </StatePanel>
+              )
+            )}
+            {visible.length === 0 ? null : sections === null ? (
               <div className={repoLayout === "list" ? "rr-repo-list" : "rr-grid"}>
                 {visible.map(renderRepo)}
               </div>
@@ -1920,63 +1973,6 @@ export default function App({
                 </section>
               ))
             )}
-            {loadError !== null && <div className="rr-empty err">{loadError}</div>}
-            {/* 空状态：三态分流交给 resolveEmptyArea 纯函数（好单测）。要点是永远不能把
-                「不知道」显示成「首次运行」——loading（配置请求还没回来）和 configError（请求确实
-                失败了）都要有各自明确的展示，只有确知 hasRoots===false 才走欢迎页；任何一种都不能
-                导致主区域什么都不渲染 */}
-            {(() => {
-              const area = resolveEmptyArea({ loadError, scanning, hasRoots, reposCount: repos.length })
-              if (area === "hidden") return null
-              if (area === "loading") {
-                // 中性加载态：既不是欢迎页也不是空白，避免被误当成「你还没配置过」
-                return <div className="rr-empty">{t("common.loading")}</div>
-              }
-              if (area === "configError") {
-                return (
-                  <div className="rr-welcome">
-                    <div className="tt">{t("empty.configErrorTitle")}</div>
-                    <div className="ht">{t("empty.configErrorHint")}</div>
-                    <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
-                      <Button onClick={retryConfigStatus}>{t("common.retry")}</Button>
-                      <Button type="primary" ghost onClick={openScanSettings}>
-                        {t("empty.welcomeCta")}
-                      </Button>
-                    </div>
-                  </div>
-                )
-              }
-              if (area === "welcome") {
-                // 首次使用：明确还没配置任何扫描来源——引导用户添加扫描目录；
-                // 已配置但扫出 0 个仓库的场景走下面的「未发现仓库」，不能假装人家没配置过
-                return (
-                  <div className="rr-welcome">
-                    <div className="tt">{t("empty.welcomeTitle")}</div>
-                    <div className="ht">{t("empty.welcomeHint")}</div>
-                    <Button type="primary" onClick={openScanSettings}>
-                      {t("empty.welcomeCta")}
-                    </Button>
-                  </div>
-                )
-              }
-              // area === "list"：已有卡片时这里什么都不必加；已知配置过但扫出 0 个/筛掉全部时给出对应文案
-              return (
-                visible.length === 0 && (
-                  <div className="rr-empty">
-                    {showArchived
-                      ? t("empty.noArchived")
-                      : hasFilters
-                        ? t("empty.noMatch")
-                        : t("empty.noRepos", { roots: scanRoots.join(" · ") })}
-                    {!showArchived && !hasFilters && repos.length === 0 && (
-                      <div>
-                        <Button type="link" onClick={openScanSettings}>{t("empty.editScanRoots")}</Button>
-                      </div>
-                    )}
-                  </div>
-                )
-              )
-            })()}
           </div>
         </main>
       )}
@@ -1987,7 +1983,7 @@ export default function App({
           repo={detailRepo}
           groups={groups}
           allTags={allTags}
-          onPatchMeta={patchMeta}
+          onPatchMeta={saveMeta}
           onOpen={openRepo}
           onCopyPath={copyPath}
           onSync={(action) => syncOne(detailRepo.id, action)}

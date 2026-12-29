@@ -1,8 +1,10 @@
+import { Button } from "antd"
 import { useEffect, useState } from "react"
-import { gt, useT } from "../i18n"
+import { useT } from "../i18n"
 import { relativeTime } from "../lib/time"
 import type { ActivityItem, ActivityResponse, HeatmapDay, HeatmapResponse } from "../types"
 import { Heatmap } from "./Heatmap"
+import { StatePanel } from "./StatePanel"
 
 export function StatsView({ lastScanAt, onOpenRepo }: { lastScanAt: string | null; onOpenRepo: (id: string) => void }) {
   const t = useT()
@@ -27,7 +29,7 @@ export function StatsView({ lastScanAt, onOpenRepo }: { lastScanAt: string | nul
         setDays(heat.days)
         setActivity(act.repos)
       })
-      .catch((err) => !cancelled && setError(gt("stats.loadFail", { err: String(err) })))
+      .catch((err) => !cancelled && setError(String(err)))
     return () => {
       cancelled = true
     }
@@ -89,12 +91,11 @@ export function StatsView({ lastScanAt, onOpenRepo }: { lastScanAt: string | nul
     <main className="rr-main rr-secondary rr-stats">
       <div className="rr-board-head"><h1>{t("nav.stats")}</h1></div>
       {error ? (
-        <div className="rr-empty err">
-          {error}
-          <button type="button" className="rr-retry" onClick={() => setReload((n) => n + 1)}>{t("common.retry")}</button>
-        </div>
+        <StatePanel kind="error" title={t("stats.loadFail", { err: error })}>
+          <Button type="primary" onClick={() => setReload((n) => n + 1)}>{t("common.retry")}</Button>
+        </StatePanel>
       ) : days === null || activity === null ? (
-        <div className="rr-empty">{t("stats.loading")}</div>
+        <StatePanel kind="loading" title={t("stats.loading")} />
       ) : (
         <>
           <div className="rr-readout rr-stat-gauges">

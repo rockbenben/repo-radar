@@ -296,3 +296,18 @@ it("shows a read error and retries a failed diff request", async () => {
   expect(await screen.findByText("+recovered")).toBeTruthy()
   expect(diffCalls).toBe(2)
 })
+
+it("does not label a failed detail request as an empty repository", async () => {
+  let attempts = 0
+  vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+    if (String(input).includes("/heatmap")) return Response.json({ days: [] })
+    if (++attempts === 1) return new Response(null, { status: 503 })
+    return Response.json({ recentCommits: [], stashes: [], branches: [], remoteBranches: [] })
+  }))
+  render(panel(stub(dirty(0))))
+  await screen.findByText("查询失败")
+  expect(screen.queryByText("空仓库")).toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: /重\s*试/ }))
+  await screen.findByText("空仓库")
+  expect(attempts).toBe(2)
+})

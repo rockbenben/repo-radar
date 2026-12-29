@@ -2,6 +2,7 @@ import { Button, Input, Popconfirm, Segmented } from "antd"
 import { useState } from "react"
 import { useI18n } from "../i18n"
 import type { LogEntry } from "../lib/prefs"
+import { StatePanel } from "./StatePanel"
 
 type Result = "all" | "success" | "failure"
 
@@ -40,7 +41,7 @@ export function LogView({ log, onClear }: { log: LogEntry[]; onClear: () => void
           </Popconfirm>
         )}
       </div>
-      {log.length === 0 ? <div className="rr-empty">{t("log.empty")}</div> : (
+      {log.length === 0 ? <StatePanel kind="empty" title={t("log.empty")} /> : (
         <section className="rr-log-list">
           <div className="rr-log-tools">
             <Segmented<Result>
@@ -55,7 +56,9 @@ export function LogView({ log, onClear }: { log: LogEntry[]; onClear: () => void
             <Input allowClear placeholder={t("log.search")} aria-label={t("log.search")} value={query} onChange={(e) => setQuery(e.target.value)} />
           </div>
           {shown.length === 0 ? (
-            <div className="rr-empty">{t("log.noMatch")}<Button type="link" onClick={reset}>{t("board.clearFilters")}</Button></div>
+            <StatePanel kind="search" compact title={t("log.noMatch")}>
+              <Button onClick={reset}>{t("board.clearFilters")}</Button>
+            </StatePanel>
           ) : (
             <div className="rr-actlist">
               {shown.map((entry) => (

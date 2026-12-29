@@ -4,6 +4,7 @@ import { useT } from "../i18n"
 import { repoSeverity, severityClass } from "../lib/filter"
 import { remoteWeb } from "../lib/meta"
 import type { RepoStatus } from "../types"
+import { StatePanel } from "./StatePanel"
 
 export function CommandPalette({
   open,
@@ -103,7 +104,7 @@ export function CommandPalette({
       </div>
       <div ref={listRef} tabIndex={-1} className="rr-palette-results" role="listbox" id="rr-palette-list" aria-label={t("palette.placeholder")}>
         {results.length === 0 && (
-          <div className="rr-palette-empty">{t("palette.noMatch")}</div>
+          <StatePanel compact kind="search" title={t("palette.noMatch")} />
         )}
         {results.map((r, i) => (
           // biome-ignore lint/a11y/useKeyWithClickEvents: combobox 键盘操作由持焦的输入框处理。
