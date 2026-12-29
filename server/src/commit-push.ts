@@ -1,5 +1,8 @@
 import { createHash, randomUUID } from "node:crypto"
-import { realpath } from "node:fs/promises"
+import { constants } from "node:fs"
+import { access, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
 import { fetchConfig, trackingTips } from "./fetch"
 import { runGit, runGitWithInput, splitLines } from "./git"
 import type { PushPreview } from "./types"
@@ -68,6 +71,33 @@ export function pushTarget(path: string, branch: string | null) {
   return branch ? resolveTarget(path, branch).catch(() => null) : null
 }
 
+// The temporary remote keeps the reviewed ref/URL independent of live remote
+// mutations. However, native pre-push hooks receive the configured remote name;
+// substituting our private alias can bypass destination-specific hook policies.
+// Delegate stdin, URL and exit status intact, restoring only the hook's name.
+async function pushWithOriginalHook(path: string, remote: string, args: string[], timeout: number, env: Record<string, string>) {
+  const { stdout } = await runGit(path, ["rev-parse", "--git-path", "hooks"])
+  const hook = resolve(path, stdout.replace(/\r?\n$/, ""), "pre-push")
+  try {
+    await access(hook, constants.X_OK)
+  } catch (err) {
+    if (["ENOENT", "EACCES", "ENOTDIR"].includes((err as NodeJS.ErrnoException).code ?? "")) {
+      return runGit(path, args, timeout, env)
+    }
+    throw err
+  }
+  const proxy = await mkdtemp(join(tmpdir(), "rr-push-hook-"))
+  try {
+    await writeFile(join(proxy, "pre-push"), '#!/bin/sh\nunset GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT\nexec "$RR_PUSH_HOOK" "$RR_PUSH_REMOTE" "$2"\n', { mode: 0o755 })
+    return await runGit(path, ["-c", `core.hooksPath=${proxy}`, ...args], timeout, {
+      ...env, RR_PUSH_HOOK: hook, RR_PUSH_REMOTE: remote,
+    })
+  } finally {
+    // A cleanup error must not report a completed remote push as failed.
+    await rm(proxy, { recursive: true, force: true, maxRetries: 3 }).catch(() => {})
+  }
+}
+
 export async function pushCommit(path: string, target: PushTarget | null, oid: string | null, timeout: number) {
   if (!target) throw new Error("push.unsafe")
   if (!oid) throw new Error("push.changed")
@@ -112,7 +142,7 @@ export async function pushCommit(path: string, target: PushTarget | null, oid: s
         GIT_CONFIG_KEY_0: `remote.${alias}.url`,
         GIT_CONFIG_VALUE_0: rawUrl,
       }
-  const pushed = await runGit(path, ["push", "--no-follow-tags", "--recurse-submodules=no", "--", alias, `${oid}:${destination}`], timeout, env)
+  const pushed = await pushWithOriginalHook(path, remote, ["push", "--no-follow-tags", "--recurse-submodules=no", "--", alias, `${oid}:${destination}`], timeout, env)
   if (beforeFetch && trackingRefs.some(r => r.old !== oid)) {
     const [afterFetch, afterTarget] = await Promise.all([
       fetchConfig(path, remote).catch(() => null),

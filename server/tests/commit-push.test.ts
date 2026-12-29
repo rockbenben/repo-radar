@@ -134,7 +134,8 @@ it.each(["url", "mapping", "concurrent update"])("protects the tracking branch d
 })
 
 it("pushes to an explicit pushurl instead of the fetch url and updates the tracking ref", async () => {
-  const { path, initial, remote, submit } = setup()
+  const { path, initial, remote, hook, submit } = setup()
+  hook("pre-push", 'printf "%s\n%s" "$1" "$2" > .git/push-hook-target')
   const mirror = join(path, ".git", "push-target.git")
   git(path, "init", "--bare", "-b", "main", mirror)
   git(path, "remote", "set-url", "--push", "origin", mirror)
@@ -142,4 +143,16 @@ it("pushes to an explicit pushurl instead of the fetch url and updates the track
   expect(remote()).toBe(initial)
   expect(git(mirror, "rev-parse", "main").trim()).toBe(git(path, "rev-parse", "HEAD").trim())
   expect(git(path, "rev-parse", "origin/main").trim()).toBe(git(path, "rev-parse", "HEAD").trim())
+  const [hookRemote, hookUrl] = readFileSync(join(path, ".git/push-hook-target"), "utf8").split("\n")
+  expect(hookRemote).toBe("origin")
+  expect(hookUrl.replace(/\\/g, "/")).toBe(mirror.replace(/\\/g, "/"))
+})
+
+it("honors a destination-specific pre-push hook", async () => {
+  const { path, initial, remote, hook, submit } = setup()
+  hook("pre-push", 'printf "%s\n%s" "$1" "$2" > .git/push-hook-target\nif test "$1" = origin; then echo "origin blocked by hook" >&2; exit 1; fi')
+  expect(await submit()).toMatchObject({ code: "pushFailed" })
+  expect(remote()).toBe(initial)
+  expect(git(path, "show", "HEAD:a.txt")).toBe("reviewed")
+  expect(readFileSync(join(path, ".git/push-hook-target"), "utf8").split("\n")[0]).toBe("origin")
 })
