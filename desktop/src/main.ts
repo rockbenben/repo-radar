@@ -350,7 +350,7 @@ function bootstrap(): void {
       })
       session.defaultSession.setPermissionCheckHandler(() => false)
 
-      cleanupLegacyEntries(autostartStateFile) // 迁移：旧 SEA 版的自启项会拉起旧 exe，和本应用抢端口
+      cleanupLegacyEntries(autostartStateFile, isDefaultConfig) // 仅默认实例有权迁移全局自启项
 
       // 版本变化即清一次 HTTP 缓存：必须在任何窗口 loadURL 之前（showWindow 最早在本回调末尾
       // 才被调用，这里天然满足）。窗口经 http://127.0.0.1:{port} 加载带哈希的前端资源，旧的

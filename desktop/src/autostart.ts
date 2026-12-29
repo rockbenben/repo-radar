@@ -329,11 +329,11 @@ function finishMigration(
  * stateFile 参数：桌面端专属的迁移状态文件路径（main.ts 里与 window-state.json 放在同一个
  * 配置目录下），与 server 端的用户 config 文件分开。
  */
-export function cleanupLegacyEntries(stateFile: string, home = homedir()): void {
+export function cleanupLegacyEntries(stateFile: string, isDefaultConfig: boolean, home = homedir()): void {
   // 未打包（开发版）时 app.getPath("exe") 是 node_modules 里的临时 electron.exe：
   // 既不该拿它做任何判断，更不该调用 setAutostart(true) 把它写进用户的真实登录项——
   // 开发者跑一次调试，不该改动自己机器的开机自启配置。
-  if (!app.isPackaged) return
+  if (!app.isPackaged || !isDefaultConfig) return
   try {
     if (process.platform === "win32") {
       // 旧版写的是 "<exe>" --no-open（或更早的 PowerShell 包装形式），值名固定为 repo-radar；

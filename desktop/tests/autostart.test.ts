@@ -280,7 +280,7 @@ describe("parsePlistTarget — 从 LaunchAgent plist 取出 exe 路径（Program
 describe("cleanupLegacyEntries — 开发版绝不触碰登录项（事故复现用例）", () => {
   it("app.isPackaged === false 时不调用 spawnSync", () => {
     // 传入的路径本身不会被读取——isPackaged 为 false 时函数在碰任何 I/O 之前就已经 return
-    cleanupLegacyEntries(join(tmpdir(), "rr-should-never-be-read", "config.json"))
+    cleanupLegacyEntries(join(tmpdir(), "rr-should-never-be-read", "config.json"), true)
     expect(spawnSync).not.toHaveBeenCalled()
   })
 })
@@ -320,7 +320,7 @@ describe("cleanupLegacyEntries — macOS 端到端（全程用临时目录当 ho
     cleanupDirs.push(join(stateFile, ".."))
     const before = vi.mocked(app.setLoginItemSettings).mock.calls.length
 
-    cleanupLegacyEntries(stateFile, home)
+    cleanupLegacyEntries(stateFile, true, home)
 
     expect(existsSync(plistPathOf(home))).toBe(false) // 遗留条目已删除
     const calls = vi.mocked(app.setLoginItemSettings).mock.calls
@@ -342,7 +342,7 @@ describe("cleanupLegacyEntries — macOS 端到端（全程用临时目录当 ho
     writeFileSync(stateFile, JSON.stringify({ legacyAutostartMigrated: true }))
     const before = vi.mocked(app.setLoginItemSettings).mock.calls.length
 
-    cleanupLegacyEntries(stateFile, home)
+    cleanupLegacyEntries(stateFile, true, home)
 
     expect(existsSync(plistPathOf(home))).toBe(false) // 仍然要删——遗留条目不能留着
     expect(vi.mocked(app.setLoginItemSettings).mock.calls.length).toBe(before) // 但不重新启用
@@ -359,7 +359,7 @@ describe("cleanupLegacyEntries — macOS 端到端（全程用临时目录当 ho
     cleanupDirs.push(join(stateFile, ".."))
     const before = vi.mocked(app.setLoginItemSettings).mock.calls.length
 
-    cleanupLegacyEntries(stateFile, home)
+    cleanupLegacyEntries(stateFile, true, home)
 
     expect(vi.mocked(app.setLoginItemSettings).mock.calls.length).toBe(before)
     expect(existsSync(stateFile)).toBe(false) // 没有遗留条目，连状态文件都不会被创建
@@ -379,7 +379,7 @@ describe("cleanupLegacyEntries — macOS 端到端（全程用临时目录当 ho
     writeFileSync(stateFile, "{ 坏掉的 JSON，模拟上次硬杀导致截断")
     const before = vi.mocked(app.setLoginItemSettings).mock.calls.length
 
-    cleanupLegacyEntries(stateFile, home)
+    cleanupLegacyEntries(stateFile, true, home)
 
     expect(existsSync(plistPathOf(home))).toBe(true) // 没有被删除——这是要守住的核心行为
     expect(vi.mocked(app.setLoginItemSettings).mock.calls.length).toBe(before) // 也没有重新启用
@@ -403,7 +403,7 @@ describe("cleanupLegacyEntries — macOS 端到端（全程用临时目录当 ho
     const stateFile = join(blocked, "autostart-state.json")
     const before = vi.mocked(app.setLoginItemSettings).mock.calls.length
 
-    cleanupLegacyEntries(stateFile, home)
+    cleanupLegacyEntries(stateFile, true, home)
 
     expect(existsSync(plistPathOf(home))).toBe(false) // 遗留条目仍然被删除
     const calls = vi.mocked(app.setLoginItemSettings).mock.calls
@@ -438,7 +438,7 @@ describe("cleanupLegacyEntries — Linux 端到端（全程用临时目录当 ho
     const stateFile = tmpStateFile()
     cleanupDirs.push(join(stateFile, ".."))
 
-    cleanupLegacyEntries(stateFile, home)
+    cleanupLegacyEntries(stateFile, true, home)
 
     // 清理后 setAutostart(true) 会用当前格式（--tray）重写同一个文件
     expect(readFileSync(file, "utf8")).toContain("--tray")
@@ -458,7 +458,7 @@ describe("cleanupLegacyEntries — Linux 端到端（全程用临时目录当 ho
     cleanupDirs.push(join(stateFile, ".."))
     writeFileSync(stateFile, JSON.stringify({ legacyAutostartMigrated: true }))
 
-    cleanupLegacyEntries(stateFile, home)
+    cleanupLegacyEntries(stateFile, true, home)
 
     expect(existsSync(file)).toBe(false) // 遗留条目被删除、且没有被重新创建
     expect(loadMigrationState(stateFile)).toEqual({ ok: true, state: { legacyAutostartMigrated: true } })
@@ -475,7 +475,7 @@ describe("cleanupLegacyEntries — Linux 端到端（全程用临时目录当 ho
     const stateFile = tmpStateFile()
     cleanupDirs.push(join(stateFile, ".."))
 
-    cleanupLegacyEntries(stateFile, home)
+    cleanupLegacyEntries(stateFile, true, home)
 
     expect(existsSync(file)).toBe(true) // 没有被当成遗留条目动过
     expect(readFileSync(file, "utf8")).toContain("--tray")
@@ -496,7 +496,7 @@ describe("cleanupLegacyEntries — Linux 端到端（全程用临时目录当 ho
     cleanupDirs.push(join(stateFile, ".."))
     writeFileSync(stateFile, "{ 坏掉的 JSON")
 
-    cleanupLegacyEntries(stateFile, home)
+    cleanupLegacyEntries(stateFile, true, home)
 
     expect(existsSync(file)).toBe(true)
     expect(readFileSync(file, "utf8")).toContain("--no-open") // 原样保留，没被删也没被重写
@@ -550,6 +550,22 @@ describe("cleanupLegacyEntries — Windows 端到端：reg delete 失败不能�
     for (const d of cleanupDirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 3 })
   })
 
+  it("custom-profile startup does not read or migrate global login entries", () => {
+    stubPlatform("win32")
+    mockApp.isPackaged = true
+    mockRegSpawn({ status: 0 })
+    const stateFile = tmpStateFile()
+    cleanupDirs.push(join(stateFile, ".."))
+    const before = vi.mocked(app.setLoginItemSettings).mock.calls.length
+
+    // A secondary profile should not even query the globally shared login item.
+    cleanupLegacyEntries(stateFile, false)
+
+    expect(vi.mocked(spawnSync).mock.calls.length).toBe(0)
+    expect(vi.mocked(app.setLoginItemSettings).mock.calls.length).toBe(before)
+    expect(existsSync(stateFile)).toBe(false)
+  })
+
   it("reg delete 退出码非零 → 不标记迁移完成、不重新启用自启，记一行日志（下次启动会重试）", () => {
     stubPlatform("win32")
     mockApp.isPackaged = true
@@ -558,7 +574,7 @@ describe("cleanupLegacyEntries — Windows 端到端：reg delete 失败不能�
     cleanupDirs.push(join(stateFile, ".."))
     const before = vi.mocked(app.setLoginItemSettings).mock.calls.length
 
-    cleanupLegacyEntries(stateFile)
+    cleanupLegacyEntries(stateFile, true)
 
     expect(vi.mocked(app.setLoginItemSettings).mock.calls.length).toBe(before) // 没有被当成"已迁移"重新启用
     expect(existsSync(stateFile)).toBe(false) // 迁移标记没有落盘，下次启动会重试
@@ -573,7 +589,7 @@ describe("cleanupLegacyEntries — Windows 端到端：reg delete 失败不能�
     cleanupDirs.push(join(stateFile, ".."))
     const before = vi.mocked(app.setLoginItemSettings).mock.calls.length
 
-    cleanupLegacyEntries(stateFile)
+    cleanupLegacyEntries(stateFile, true)
 
     expect(vi.mocked(app.setLoginItemSettings).mock.calls.length).toBe(before)
     expect(existsSync(stateFile)).toBe(false)
@@ -588,7 +604,7 @@ describe("cleanupLegacyEntries — Windows 端到端：reg delete 失败不能�
     cleanupDirs.push(join(stateFile, ".."))
     const before = vi.mocked(app.setLoginItemSettings).mock.calls.length
 
-    cleanupLegacyEntries(stateFile)
+    cleanupLegacyEntries(stateFile, true)
 
     const calls = vi.mocked(app.setLoginItemSettings).mock.calls
     expect(calls.length).toBe(before + 1) // 首次迁移，继承自启意图
