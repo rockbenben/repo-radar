@@ -61,7 +61,7 @@ The next worklog query rebuilds it. Your exported snapshots and archives stay in
 
 ## Automatic worklog export
 
-Open **Settings → General → Automatic worklog export**. Set a positive interval to enable export.
+Open **Settings → Automatic worklog export**. Set a positive interval to enable export.
 Leave the path blank to write `worklog.json` beside the active configuration file
 (`~/.repo-radar/worklog.json` by default), or enter an absolute path to a `.json` file.
 The first scheduled export runs after the initial repository scan or when you enable export

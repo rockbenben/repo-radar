@@ -40,7 +40,11 @@ function readSavedFilter(): { since?: string; until?: string; author?: string } 
   }
 }
 
-export function WorklogView({ lastScanAt, onOpenRepo }: { lastScanAt: string | null; onOpenRepo: (id: string) => void }) {
+export function WorklogView({ lastScanAt, onOpenRepo, onOpenExport }: {
+  lastScanAt: string | null
+  onOpenRepo: (id: string) => void
+  onOpenExport: () => void
+}) {
   const t = useT()
   const { message } = AntdApp.useApp()
   const [saved] = useState(readSavedFilter) // 只读一次：重渲不重读，避免覆盖用户刚做的修改
@@ -49,6 +53,7 @@ export function WorklogView({ lastScanAt, onOpenRepo }: { lastScanAt: string | n
   const [data, setData] = useState<WorklogCommit[] | null>(null)
   const [failed, setFailed] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [reload, setReload] = useState(0)
   const [me, setMe] = useState<WorklogResponse["me"]>(null)
   const [author, setAuthor] = useState<string>(() => saved.author ?? ALL) // 选中的提交人邮箱；ALL = 全部
   // 只在首个响应把默认设成「只看我」，之后尊重用户选择；上次存过选择（哪怕是「全部」）就不再改
@@ -59,7 +64,7 @@ export function WorklogView({ lastScanAt, onOpenRepo }: { lastScanAt: string | n
     savePref(FILTER_KEY, JSON.stringify({ since, until, author }))
   }, [since, until, author])
 
-  // biome-ignore-start lint/correctness/useExhaustiveDependencies: lastScanAt 用于扫描完成后重新读取同一日期范围。
+  // biome-ignore-start lint/correctness/useExhaustiveDependencies: 扫描完成或手动重试时重新读取相同日期范围。
   useEffect(() => {
     // 范围为空（清空了日期框）或反转时别发请求、别卡转圈，直接清成空态
     if (since === "" || until === "" || since > until) {
@@ -89,7 +94,7 @@ export function WorklogView({ lastScanAt, onOpenRepo }: { lastScanAt: string | n
     return () => {
       cancelled = true
     }
-  }, [since, until, lastScanAt])
+  }, [since, until, lastScanAt, reload])
   // biome-ignore-end lint/correctness/useExhaustiveDependencies: 扫描完成触发集豁免块结束
 
   const applyPreset = (n: number) => {
@@ -155,11 +160,16 @@ export function WorklogView({ lastScanAt, onOpenRepo }: { lastScanAt: string | n
     <main className="rr-main rr-secondary rr-worklog">
       <div className="rr-board-head">
         <h1>{t("nav.worklog")}</h1>
-        {shown.length > 0 && <Button onClick={copyMd}>{t("worklog.copyMd")}</Button>}
+        {shown.length > 0 && (
+          <span className="sum" aria-live="polite">{t("worklog.summary", { commits: shown.length, repos: repoCount, days: groups.length })}</span>
+        )}
+        <div className="rr-board-links">
+          <Button onClick={onOpenExport}>{t("settings.worklogExport")}</Button>
+          {shown.length > 0 && <Button type="primary" onClick={copyMd}>{t("worklog.copyMd")}</Button>}
+        </div>
       </div>
       <div className="rr-wl-bar">
         <Segmented
-          size="small"
           value={activePreset}
           onChange={(v) => applyPreset(PRESETS[v as number])}
           options={PRESETS.map((n, i) => ({ value: i, label: n === 0 ? t("worklog.today") : t("worklog.lastDays", { n: n + 1 }) }))}
@@ -168,37 +178,42 @@ export function WorklogView({ lastScanAt, onOpenRepo }: { lastScanAt: string | n
           {/* 清空日期框会传空串：忽略之，保留原值，避免范围变空导致整片空态 */}
           {/* biome-ignore lint/complexity/useMathMinMax: ISO 日期字符串不能用 Math.min/max */}
           <input type="date" aria-label={t("worklog.startDate")} value={since} max={until} onChange={(e) => e.target.value !== "" && setSince(e.target.value > until ? until : e.target.value)} />
-          <span className="sep">~</span>
+          <span className="sep" aria-hidden="true">–</span>
           {/* biome-ignore lint/complexity/useMathMinMax: ISO 日期字符串不能用 Math.min/max */}
           <input type="date" aria-label={t("worklog.endDate")} value={until} min={since} max={ymd(new Date())} onChange={(e) => e.target.value !== "" && setUntil(e.target.value < since ? since : e.target.value)} />
         </span>
         <Select
-          size="small"
           className="rr-wl-author"
+          aria-label={authorOptions.find((option) => option.value === author)?.label ?? author}
+          prefix={
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <circle cx="8" cy="5" r="3" />
+              <path d="M2.5 14a5.5 4.5 0 0 1 11 0" />
+            </svg>
+          }
           value={author}
           onChange={setAuthor}
           options={authorOptions}
           popupMatchSelectWidth={false}
-          style={{ minWidth: 110 }}
         />
-        {shown.length > 0 && (
-          <span className="sum">{t("worklog.summary", { commits: shown.length, repos: repoCount, days: groups.length })}</span>
-        )}
       </div>
 
       {failed.length > 0 && <div className="rr-wl-warn">⚠ {t("worklog.partial", { n: failed.length, names: failed.join("、") })}</div>}
       {error ? (
-        <div className="rr-empty err">{error}</div>
+        <div className="rr-empty err">
+          {error}
+          <Button onClick={() => setReload((n) => n + 1)}>{t("common.retry")}</Button>
+        </div>
       ) : data === null ? (
         <div className="rr-empty">{t("worklog.loading")}</div>
       ) : shown.length === 0 ? (
-        // 有提交但被「提交人」筛选全挡掉时，「这段时间没有提交记录」是假话：记录在，只是作者不是
-        // 默认的「只看我」。默认筛选来自 git 身份，仓库里如果有同事/bot/另一套邮箱的提交，用户第一眼
-        // 就会看到空态并以为工作记录没数据。此时改说清原因，并把筛选器里那一项念出来（{all}）。
         <div className="rr-empty">
-          {author !== ALL && data.length > 0
-            ? t("worklog.emptyFiltered", { all: t("worklog.authorAll") })
-            : t("worklog.empty")}
+          {author !== ALL && data.length > 0 ? (
+            <>
+              {t("worklog.emptyFiltered", { all: t("worklog.authorAll") })}
+              <Button onClick={() => setAuthor(ALL)}>{t("worklog.authorAll")}</Button>
+            </>
+          ) : t("worklog.empty")}
         </div>
       ) : (
         groups.map(([day, cs]) => (
@@ -206,21 +221,18 @@ export function WorklogView({ lastScanAt, onOpenRepo }: { lastScanAt: string | n
             <div className="rr-ghd">
               <h2 className="nm">{day}</h2>
               <span className="ct">{cs.length}</span>
-              <span className="ln" />
             </div>
             {cs.map((c) => (
               <div className="rr-wl-row" key={`${c.repoId}-${c.hash}`}>
                 <span className="time">{c.time}</span>
-                <button type="button" className="repo rr-repo-clk" onClick={() => onOpenRepo(c.repoId)} title={t("common.openRepoTip")}>
-                  {c.repoName}
-                </button>
-                {/* 目录名：repoName 是 displayName（package.json 名 / 远程名），看板卡片上的
-                    标题是目录名——补一个副标题，两个名字才对得上 */}
-                {c.repoDir && c.repoDir !== c.repoName && <span className="dir" title={c.repoDir}>{c.repoDir}</span>}
-                <span className="msg" title={c.subject}>
-                  {c.subject}
+                <span className="project">
+                  <button type="button" className="repo rr-repo-clk" onClick={() => onOpenRepo(c.repoId)} title={t("common.openRepoTip")}>
+                    {c.repoName}
+                  </button>
+                  {c.repoDir && c.repoDir !== c.repoName && <span className="dir" title={c.repoDir}>{c.repoDir}</span>}
                 </span>
-                <span className="hash">{c.hash}</span>
+                <span className="msg" dir="auto">{c.subject}</span>
+                <bdi className="hash">{c.hash}</bdi>
               </div>
             ))}
           </section>

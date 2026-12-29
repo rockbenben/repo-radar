@@ -185,7 +185,6 @@ export function ScanConfigEditor({
   ) => (
     <div className="rr-scancfg-adder">
       <Input
-        size="small"
         aria-label={label}
         dir="ltr"
         value={value}
@@ -196,11 +195,11 @@ export function ScanConfigEditor({
         className="mono"
       />
       {onPick && (
-        <Button size="small" disabled={!loaded} onClick={() => void onPick()}>
+        <Button disabled={!loaded} onClick={() => void onPick()}>
           {t("roots.pick")}
         </Button>
       )}
-      <Button size="small" disabled={!loaded} onClick={add}>
+      <Button disabled={!loaded} onClick={add}>
         {t("roots.add")}
       </Button>
     </div>
@@ -244,7 +243,6 @@ export function ScanConfigEditor({
                 <Input
                   id={`rr-open-${key}`}
                   dir="ltr"
-                  size="small"
                   className="mono"
                   value={openCmds[key]}
                   disabled={!loaded}
@@ -259,7 +257,7 @@ export function ScanConfigEditor({
       {/* 保存按钮跟着这一栏走，不放进弹窗的公共 footer：这一栏是**显式保存**（改完要重扫才生效），
           而「常规」「系统」两栏的开关是即时生效的。公共 footer 会让人以为那些开关也要按了才算 */}
       <div className="rr-scancfg-foot">
-        <Button type="primary" ghost loading={saving} disabled={!loaded} onClick={save}>
+        <Button type="primary" loading={saving} disabled={!loaded} onClick={save}>
           {t("roots.saveScan")}
         </Button>
       </div>

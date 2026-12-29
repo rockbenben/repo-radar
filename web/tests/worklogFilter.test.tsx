@@ -21,7 +21,7 @@ const daysAgo = (n: number) => {
 function renderView() {
   render(
     <I18nProvider lang="en" setLang={() => {}}>
-      <App><WorklogView lastScanAt={null} onOpenRepo={() => {}} /></App>
+      <App><WorklogView lastScanAt={null} onOpenRepo={() => {}} onOpenExport={() => {}} /></App>
     </I18nProvider>,
   )
 }
@@ -55,4 +55,21 @@ it("keeps today's defaults on the first visit and writes later changes back", as
   expect(saved()).toMatchObject({ since: daysAgo(6), until: ymd(new Date()), author: "me@example.com" })
   fireEvent.click(screen.getByText("Last 3 days"))
   expect(saved()).toMatchObject({ since: daysAgo(2), until: ymd(new Date()) })
+})
+
+it("lets the user reveal commits hidden by the default author filter", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    me: { name: "Me", email: "me@example.com" },
+    commits: [{
+      repoId: "demo", repoName: "Demo", hash: "abc1234", day: ymd(new Date()), time: "09:30",
+      author: "Alex", authorEmail: "alex@example.com", subject: "Improve keyboard navigation",
+    }],
+    failed: [],
+  })))
+  renderView()
+  const showAll = await screen.findByRole("button", { name: "All authors" })
+  expect(screen.queryByText("Improve keyboard navigation")).toBeNull()
+  fireEvent.click(showAll)
+  expect(screen.getByText("Improve keyboard navigation")).toBeTruthy()
+  expect(saved().author).toBe("")
 })

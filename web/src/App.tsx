@@ -4,6 +4,7 @@ import { githubRemoteUrl, isGithubInboxKind } from "../../shared/src/github"
 import { CockpitHero, type QueueItem } from "./components/CockpitHero"
 import { CommandPalette } from "./components/CommandPalette"
 import { DetailPanel } from "./components/DetailPanel"
+import { LogView } from "./components/LogView"
 import { RepoCard } from "./components/RepoCard"
 import { ScanConfigEditor } from "./components/ScanConfigEditor"
 import { ScopeMark } from "./components/ScopeMark"
@@ -59,13 +60,14 @@ const ACTION_KEYS = new Set(["fetch", "pull", "push"])
 
 type RepoLayout = "cards" | "list"
 
-// 设置弹窗的两栏，按**交互模型**分：常规里点完即生效，扫描与打开方式要显式保存并重扫。
-// 第二项复用已有的 scan.title，只有「常规」是新词
-type SettingsTab = "general" | "scan"
-const SETTINGS_TABS: { key: SettingsTab; labelKey: string }[] = [
-  { key: "general", labelKey: "settings.tabGeneral" },
-  { key: "scan", labelKey: "scan.title" },
-]
+const SETTINGS_TABS = [
+  { key: "general", labelKey: "settings.tabGeneral", icon: "M4 7h8m4 0h4M4 17h4m4 0h8M12 4h4v6h-4zM8 14h4v6H8z" },
+  { key: "scan", labelKey: "scan.title", icon: "M3 6h6l2 2h10v12H3zM3 10h18" },
+  { key: "export", labelKey: "settings.worklogExport", icon: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" },
+  { key: "network", labelKey: "settings.grpNetwork", icon: "M4 17h16l-2-3V9a6 6 0 0 0-12 0v5zM10 20h4" },
+  { key: "system", labelKey: "settings.grpSystem", icon: "M3 4h18v13H3zM12 17v3m-4 0h8" },
+] as const
+type SettingsTab = (typeof SETTINGS_TABS)[number]["key"]
 
 export default function App({
   themePreference,
@@ -162,15 +164,12 @@ export default function App({
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general")
   // antd 隐藏弹窗时会缓存子组件。每次打开都让扫描编辑器从已保存配置开始。
   const [scanSettingsSession, setScanSettingsSession] = useState(0)
-  const openSettings = () => {
+  const openSettings = (tab: SettingsTab = settingsTab) => {
+    setSettingsTab(tab)
     setScanSettingsSession((session) => session + 1)
     setSettingsOpen(true)
   }
-  // 看板和新增菜单的扫描入口直达扫描栏，齿轮保留当前栏。
-  const openScanSettings = () => {
-    setSettingsTab("scan")
-    openSettings()
-  }
+  const openScanSettings = () => openSettings("scan")
   // 是否已配置过扫描来源（roots 或手动仓库）：null=config 还没拉到。首次引导欢迎页只在
   // 明确「没配置过」时出现——配置了但扫出 0 个仓库的用户应看到「未发现仓库」而不是被当成新用户
   const [hasRoots, setHasRoots] = useState<HasRootsState>(null)
@@ -1329,7 +1328,7 @@ export default function App({
                  原来那条是「设置：主题 · 自动扫描 · 定时拉取 · 提醒」——枚举了 4 项而设置里现在有十来项，
                  还把「GitHub 提醒」称作「提醒」，界面上同一个东西两个叫法 */
               title={t("settings.title")}
-              onClick={openSettings}
+              onClick={() => openSettings()}
             >
               ⚙
             </Button>
@@ -1340,7 +1339,7 @@ export default function App({
           onCancel={() => setSettingsOpen(false)}
           title={t("settings.title")}
           closable={{ "aria-label": t("common.close") }}
-          width={740}
+          width={900}
           centered
           classNames={{
             container: "rr-settings-container",
@@ -1368,300 +1367,303 @@ export default function App({
           }
         >
           <div className="rr-settings-body">
-            <Segmented
-              aria-label={t("settings.title")}
-              value={settingsTab}
-              onChange={(v) => setSettingsTab(v as SettingsTab)}
-              options={SETTINGS_TABS.map(({ key, labelKey }) => ({ label: t(labelKey), value: key }))}
-            />
+            <nav className="rr-settings-nav" aria-label={t("settings.title")}>
+              {SETTINGS_TABS.map(({ key, labelKey, icon }) => (
+                <button key={key} type="button" aria-current={settingsTab === key ? "page" : undefined} onClick={() => setSettingsTab(key)}>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">
+                    <path d={icon} />
+                  </svg>
+                  {t(labelKey)}
+                </button>
+              ))}
+            </nav>
+            <select className="rr-settings-picker" aria-label={t("settings.title")} value={settingsTab} onChange={(e) => setSettingsTab(e.target.value as SettingsTab)}>
+              {SETTINGS_TABS.map(({ key, labelKey }) => <option key={key} value={key}>{t(labelKey)}</option>)}
+            </select>
             {settingsTab === "general" && (
-            <div className="rr-settings">
-              {/* 显示：语言与主题——纯展示偏好放在最前 */}
-              <div className="grp">{t("settings.grpDisplay")}</div>
-              <div className="row">
-                <span className="lb">{t("settings.language")}</span>
-                <Select
-                  size="small"
-                  aria-label={t("settings.language")}
-                  value={lang}
-                  style={{ width: 138 }}
-                  onChange={(v) => setLang(v)}
-                  showSearch={{ optionFilterProp: "label" }}
-                  options={LANGS.map((l) => ({ label: l.name, value: l.code }))}
-                />
-              </div>
-              <div className="row">
-                <span className="lb">{t("settings.theme")}</span>
-                <Select<ThemePreference>
-                  aria-label={t("settings.theme")}
-                  size="small"
-                  style={{ width: 138 }}
-                  value={themePreference}
-                  onChange={onThemeChange}
-                  options={[
-                    { label: t("settings.themeSystem"), value: "system" },
-                    { label: t("settings.dark"), value: "dark" },
-                    { label: t("settings.light"), value: "light" },
-                  ]}
-                />
-              </div>
-              {/* 告警灯：直接把顶栏那排灯摆进来，亮=会显示、暗=已关掉，点一下切换。
-                  原先是 antd 多选框，六盏灯被 maxTagCount 折叠成「+ 6 …」——这个控件唯一的
-                  职责就是告诉你哪几盏开着，而它恰恰什么都没说，非得点开下拉才知道。
-                  换成实物之后：状态零点击可读，改动一点击完成，颜色与顶栏同源（crit/warn），
-                  所见即所得；顺带没了下拉搜索，也就没了「搜中文搜不到」那类问题 */}
-              <div className="row stack">
-                <span className="lb">
-                  {t("settings.lamps")}<span className="hint">{t("settings.lampsHint")}</span>
-                </span>
-                <div className="rr-lamp-pick">
-                  {ATTENTION.map((a) => {
-                    const on = lamps.includes(a.key)
-                    const button = (
-                      <button
-                        key={a.key}
-                        type="button"
-                        className={a.sev}
-                        aria-pressed={on}
-                        onClick={() => {
-                          const next = on ? lamps.filter((k) => k !== a.key) : LAMP_KEYS.filter((k) => k === a.key || lamps.includes(k))
-                          setLamps(next)
-                          // 关掉的那盏灯正被当作筛选条件时，看板会卡在一个没有开关可以退出的筛选里
-                          if (attention && !next.includes(attention)) setAttention(null)
-                        }}
-                      >
-                        <span className="d" />
-                        {t(a.labelKey)}
-                      </button>
-                    )
-                    return a.tipKey ? (
-                      <Tooltip key={a.key} title={t(a.tipKey)} trigger={["hover", "focus"]}>{button}</Tooltip>
-                    ) : button
-                  })}
-                </div>
-              </div>
-              {/* 本地刷新 / 联网与提醒 分成两组：组标题本身承载产品的成本模型——本地、
-                  不走网络的行为默认开；会发请求或打扰人的行为一律 opt-in。混在一个「自动化」
-                  组里时这条界线是隐形的，用户分不清哪个开关有网络代价 */}
-              <div className="grp">{t("settings.grpLocal")}</div>
-              <div className="row">
-                <span className="lb">
-                  {t("settings.autoScan")}<span className="hint">{t("settings.autoScanHint")}</span>
-                </span>
-                <Switch size="small" aria-label={t("settings.autoScan")} checked={autoWatch} onChange={toggleWatch} disabled={!configLoaded} />
-              </div>
-              {/* 监听上限：真正的约束是文件句柄和 CPU（每个仓库 4 个监听目标），而这在
-                  Linux（调大 inotify.max_user_watches 后能上几千）、Windows、网络盘之间
-                  差一个数量级——没有哪个硬编码值对所有人都对，所以交给用户。
-                  sub 缩进 + 连接线：它是上面开关的子参数，开关关掉整行收起。
-                  hint 是实况读数而不是静态说明：正常时报「正在监听全部 N 个」，截断时换
-                  琥珀色实数——只写服务端日志的话，常驻托盘的应用等于什么都没说，
-                  用户没法回答「为什么这个仓库不自动刷新」。扫描还没跑完（0/0）才退回说明文案 */}
-              {autoWatch && (
-                <div className="row sub">
-                  <span className="lb">
-                    {t("settings.watchLimit")}
-                    <span className={`hint${watchCov.total > watchCov.watched ? " warn" : ""}`}>
-                      {watchCov.total > watchCov.watched
-                        ? // "其余靠兜底重扫" 这句只有兜底重扫开着才成立——autoScanMinutes 为 0 时
-                          // 没被监听覆盖的仓库根本没有任何自动刷新途径，说"靠重扫"是在撒谎
-                          autoScanMin > 0
-                          ? t("settings.watchLimitCapped", { watched: watchCov.watched, total: watchCov.total })
-                          : t("settings.watchLimitCappedNoRescan", { watched: watchCov.watched, total: watchCov.total })
-                        : watchCov.total > 0
-                          ? t("settings.watchLive", { n: watchCov.total })
-                          : t("settings.watchLimitHint")}
-                    </span>
-                  </span>
+              <div className="rr-settings">
+                <div className="grp">{t("settings.grpDisplay")}</div>
+                <div className="row">
+                  <span className="lb">{t("settings.language")}</span>
                   <Select
-                    size="small"
-                    aria-label={t("settings.watchLimit")}
-                    value={watchLimit}
-                    style={{ width: 96 }}
-                    onChange={changeWatchLimit}
-                    disabled={!configLoaded}
+                    aria-label={t("settings.language")}
+                    value={lang}
+                    style={{ width: 138 }}
+                    onChange={(v) => setLang(v)}
+                    showSearch={{ optionFilterProp: "label" }}
+                    options={LANGS.map((l) => ({ label: l.name, value: l.code }))}
+                  />
+                </div>
+                <div className="row">
+                  <span className="lb">{t("settings.theme")}</span>
+                  <Select<ThemePreference>
+                    aria-label={t("settings.theme")}
+                    style={{ width: 138 }}
+                    value={themePreference}
+                    onChange={onThemeChange}
                     options={[
-                      { label: t("watch.unlimited"), value: 0 },
-                      { label: "100", value: 100 },
-                      { label: "200", value: 200 },
-                      { label: "500", value: 500 },
-                      { label: "1000", value: 1000 },
+                      { label: t("settings.themeSystem"), value: "system" },
+                      { label: t("settings.dark"), value: "dark" },
+                      { label: t("settings.light"), value: "light" },
                     ]}
                   />
                 </div>
-              )}
-              {/* 兜底重扫独立于上面的开关：文件监听最不可靠的场合（网络盘、WSL、云同步目录、
-                  机器休眠）恰恰就是最需要它的场合，把它挂在 autoWatch 下面反而会一起失效 */}
-              <div className="row">
-                <span className="lb">
-                  {t("settings.scanEvery")}
-                  {/* 自动扫描一关，这个定时器就是看板唯一的自动刷新途径——后果要在
-                      做决定的现场说出来，而不是让用户以后纳闷看板为什么不动了 */}
-                  <span className="hint">{autoWatch ? t("settings.scanEveryHint") : t("settings.scanEveryOnly")}</span>
-                </span>
-                <Select
-                  size="small"
-                  aria-label={t("settings.scanEvery")}
-                  value={autoScanMin}
-                  style={{ width: 96 }}
-                  onChange={changeAutoScan}
-                  disabled={!configLoaded}
-                  options={[
-                    { label: t("fetch.off"), value: 0 },
-                    { label: t("fetch.min", { n: 10 }), value: 10 },
-                    { label: t("fetch.min", { n: 30 }), value: 30 },
-                    { label: t("fetch.min", { n: 60 }), value: 60 },
-                    { label: t("fetch.min", { n: 180 }), value: 180 },
-                  ]}
-                />
-              </div>
-              <div className="grp">{t("settings.worklogExport")}</div>
-              <form onSubmit={(event) => {
-                event.preventDefault()
-                void saveWorklogExport()
-              }}>
+                {/* 告警灯：直接把顶栏那排灯摆进来，亮=会显示、暗=已关掉，点一下切换。
+                    原先是 antd 多选框，六盏灯被 maxTagCount 折叠成「+ 6 …」——这个控件唯一的
+                    职责就是告诉你哪几盏开着，而它恰恰什么都没说，非得点开下拉才知道。
+                    换成实物之后：状态零点击可读，改动一点击完成，颜色与顶栏同源（crit/warn），
+                    所见即所得；顺带没了下拉搜索，也就没了「搜中文搜不到」那类问题 */}
+                <div className="row stack">
+                  <span className="lb">
+                    {t("settings.lamps")}<span className="hint">{t("settings.lampsHint")}</span>
+                  </span>
+                  <div className="rr-lamp-pick">
+                    {ATTENTION.map((a) => {
+                      const on = lamps.includes(a.key)
+                      const button = (
+                        <button
+                          key={a.key}
+                          type="button"
+                          className={a.sev}
+                          aria-pressed={on}
+                          onClick={() => {
+                            const next = on ? lamps.filter((k) => k !== a.key) : LAMP_KEYS.filter((k) => k === a.key || lamps.includes(k))
+                            setLamps(next)
+                            // 关掉的那盏灯正被当作筛选条件时，看板会卡在一个没有开关可以退出的筛选里
+                            if (attention && !next.includes(attention)) setAttention(null)
+                          }}
+                        >
+                          <span className="d" />
+                          {t(a.labelKey)}
+                        </button>
+                      )
+                      return a.tipKey ? (
+                        <Tooltip key={a.key} title={t(a.tipKey)} trigger={["hover", "focus"]}>{button}</Tooltip>
+                      ) : button
+                    })}
+                  </div>
+                </div>
+                {/* 本地刷新 / 联网与提醒 分成两组：组标题本身承载产品的成本模型——本地、
+                    不走网络的行为默认开；会发请求或打扰人的行为一律 opt-in。混在一个「自动化」
+                    组里时这条界线是隐形的，用户分不清哪个开关有网络代价 */}
+                <div className="grp">{t("settings.grpLocal")}</div>
                 <div className="row">
-                  <label className="lb" htmlFor="worklog-export-minutes">
-                    {t("settings.worklogExportMinutes")}
-                    <span className="hint">{t("settings.worklogExportMinutesHint")}</span>
-                  </label>
+                  <span className="lb">
+                    {t("settings.autoScan")}<span className="hint">{t("settings.autoScanHint")}</span>
+                  </span>
+                  <Switch aria-label={t("settings.autoScan")} checked={autoWatch} onChange={toggleWatch} disabled={!configLoaded} />
+                </div>
+                {/* 监听上限：真正的约束是文件句柄和 CPU（每个仓库 4 个监听目标），而这在
+                    Linux（调大 inotify.max_user_watches 后能上几千）、Windows、网络盘之间
+                    差一个数量级——没有哪个硬编码值对所有人都对，所以交给用户。
+                    sub 缩进 + 连接线：它是上面开关的子参数，开关关掉整行收起。
+                    hint 是实况读数而不是静态说明：正常时报「正在监听全部 N 个」，截断时换
+                    琥珀色实数——只写服务端日志的话，常驻托盘的应用等于什么都没说，
+                    用户没法回答「为什么这个仓库不自动刷新」。扫描还没跑完（0/0）才退回说明文案 */}
+                {autoWatch && (
+                  <div className="row sub">
+                    <span className="lb">
+                      {t("settings.watchLimit")}
+                      <span className={`hint${watchCov.total > watchCov.watched ? " warn" : ""}`}>
+                        {watchCov.total > watchCov.watched
+                          ? // "其余靠兜底重扫" 这句只有兜底重扫开着才成立——autoScanMinutes 为 0 时
+                            // 没被监听覆盖的仓库根本没有任何自动刷新途径，说"靠重扫"是在撒谎
+                            autoScanMin > 0
+                            ? t("settings.watchLimitCapped", { watched: watchCov.watched, total: watchCov.total })
+                            : t("settings.watchLimitCappedNoRescan", { watched: watchCov.watched, total: watchCov.total })
+                          : watchCov.total > 0
+                            ? t("settings.watchLive", { n: watchCov.total })
+                            : t("settings.watchLimitHint")}
+                      </span>
+                    </span>
+                    <Select
+                      aria-label={t("settings.watchLimit")}
+                      value={watchLimit}
+                      style={{ width: 96 }}
+                      onChange={changeWatchLimit}
+                      disabled={!configLoaded}
+                      options={[
+                        { label: t("watch.unlimited"), value: 0 },
+                        { label: "100", value: 100 },
+                        { label: "200", value: 200 },
+                        { label: "500", value: 500 },
+                        { label: "1000", value: 1000 },
+                      ]}
+                    />
+                  </div>
+                )}
+                {/* 兜底重扫独立于上面的开关：文件监听最不可靠的场合（网络盘、WSL、云同步目录、
+                    机器休眠）恰恰就是最需要它的场合，把它挂在 autoWatch 下面反而会一起失效 */}
+                <div className="row">
+                  <span className="lb">
+                    {t("settings.scanEvery")}
+                    {/* 自动扫描一关，这个定时器就是看板唯一的自动刷新途径——后果要在
+                        做决定的现场说出来，而不是让用户以后纳闷看板为什么不动了 */}
+                    <span className="hint">{autoWatch ? t("settings.scanEveryHint") : t("settings.scanEveryOnly")}</span>
+                  </span>
+                  <Select
+                    aria-label={t("settings.scanEvery")}
+                    value={autoScanMin}
+                    style={{ width: 96 }}
+                    onChange={changeAutoScan}
+                    disabled={!configLoaded}
+                    options={[
+                      { label: t("fetch.off"), value: 0 },
+                      { label: t("fetch.min", { n: 10 }), value: 10 },
+                      { label: t("fetch.min", { n: 30 }), value: 30 },
+                      { label: t("fetch.min", { n: 60 }), value: 60 },
+                      { label: t("fetch.min", { n: 180 }), value: 180 },
+                    ]}
+                  />
+                </div>
+              </div>
+            )}
+            {settingsTab === "export" && (
+              <div className="rr-settings">
+                <div className="grp">{t("settings.worklogExport")}</div>
+                <form onSubmit={(event) => {
+                  event.preventDefault()
+                  void saveWorklogExport()
+                }}>
+                  <div className="row">
+                    <label className="lb" htmlFor="worklog-export-minutes">
+                      {t("settings.worklogExportMinutes")}
+                      <span className="hint">{t("settings.worklogExportMinutesHint")}</span>
+                    </label>
+                    <InputNumber
+                      id="worklog-export-minutes"
+                      style={{ width: 96 }}
+                      min={0}
+                      precision={0}
+                      value={worklogExport.minutes}
+                      onChange={(minutes) => setWorklogExport((draft) => ({ ...draft, minutes }))}
+                      disabled={!configLoaded || savingWorklogExport}
+                    />
+                  </div>
+                  <div className="row stack">
+                    <label className="lb" htmlFor="worklog-export-path">
+                      {t("settings.worklogExportPath")}
+                      <span className="hint">{t("settings.worklogExportPathHint")}</span>
+                    </label>
+                    <Input
+                      id="worklog-export-path"
+                      dir="ltr"
+                      placeholder="worklog.json"
+                      value={worklogExport.path}
+                      status={invalidWorklogPath ? "error" : undefined}
+                      aria-invalid={invalidWorklogPath}
+                      aria-describedby={invalidWorklogPath ? "worklog-export-path-error" : undefined}
+                      onChange={(event) => {
+                        const path = event.target.value
+                        setInvalidWorklogPath(false)
+                        setWorklogExport((draft) => ({ ...draft, path }))
+                      }}
+                      disabled={!configLoaded || savingWorklogExport}
+                    />
+                    {invalidWorklogPath && (
+                      <span id="worklog-export-path-error" className="hint warn" role="alert">
+                        {t("settings.worklogExportPathInvalid")}
+                      </span>
+                    )}
+                    <Button
+                      type="primary"
+                      htmlType="submit"
+                      loading={savingWorklogExport}
+                      disabled={!configLoaded || worklogExport.minutes === null}
+                    >
+                      {t("settings.worklogExportSave")}
+                    </Button>
+                  </div>
+                </form>
+                {settingsOpen && configLoaded && (
+                  <WorklogExportStatusPanel
+                    key={savedWorklogPath}
+                    interval={savedWorklogMinutes}
+                    disabled={savingWorklogExport || worklogExport.path.trim() !== savedWorklogPath}
+                  />
+                )}
+              </div>
+            )}
+            {settingsTab === "network" && (
+              <div className="rr-settings">
+                <div className="grp">{t("settings.grpNetwork")}</div>
+                <div className="row">
+                  <span className="lb">
+                    {t("settings.remoteRefreshInterval")}<span className="hint">{t("settings.remoteRefreshHint")}</span>
+                  </span>
                   <InputNumber
-                    id="worklog-export-minutes"
-                    size="small"
+                    aria-label={t("settings.remoteRefreshInterval")}
                     style={{ width: 96 }}
                     min={0}
                     precision={0}
-                    value={worklogExport.minutes}
-                    onChange={(minutes) => setWorklogExport((draft) => ({ ...draft, minutes }))}
-                    disabled={!configLoaded || savingWorklogExport}
+                    value={fetchMinutesInput}
+                    onChange={setFetchMinutesInput}
+                    onBlur={() => void saveRemoteRefreshInterval()}
+                    onPressEnter={(event) => event.currentTarget.blur()}
+                    disabled={!configLoaded || savingRemoteSettings}
                   />
                 </div>
-                <div className="row stack">
-                  <label className="lb" htmlFor="worklog-export-path">
-                    {t("settings.worklogExportPath")}
-                    <span className="hint">{t("settings.worklogExportPathHint")}</span>
-                  </label>
-                  <Input
-                    id="worklog-export-path"
-                    dir="ltr"
-                    size="small"
-                    placeholder="worklog.json"
-                    value={worklogExport.path}
-                    status={invalidWorklogPath ? "error" : undefined}
-                    aria-invalid={invalidWorklogPath}
-                    aria-describedby={invalidWorklogPath ? "worklog-export-path-error" : undefined}
-                    onChange={(event) => {
-                      const path = event.target.value
-                      setInvalidWorklogPath(false)
-                      setWorklogExport((draft) => ({ ...draft, path }))
-                    }}
-                    disabled={!configLoaded || savingWorklogExport}
-                  />
-                  {invalidWorklogPath && (
-                    <span id="worklog-export-path-error" className="hint warn" role="alert">
-                      {t("settings.worklogExportPathInvalid")}
+                <div className="row">
+                  <span className="lb">
+                    {t("settings.autoPull")}<span className="hint">{t("settings.autoPullHint")}</span>
+                  </span>
+                  <Switch aria-label={t("settings.autoPull")} checked={autoPull && autoFetchMinutes > 0} onChange={changeAutoPull} disabled={!configLoaded || savingRemoteSettings} />
+                </div>
+                <div className="row">
+                  <span className="lb">
+                    {t("settings.notify")}<span className="hint">{t("settings.notifyHint")}</span>
+                  </span>
+                  <Switch aria-label={t("settings.notify")} checked={notifications} onChange={toggleNotifications} disabled={!configLoaded} />
+                </div>
+              </div>
+            )}
+            {settingsTab === "system" && (
+              <div className="rr-settings">
+                <div className="grp">{t("settings.grpSystem")}</div>
+                {!instance.manualUpdates && (
+                  <div className="row">
+                    <span className="lb">
+                      {t("settings.checkUpdates")}<span className="hint">{t("settings.checkUpdatesHint")}</span>
                     </span>
-                  )}
-                  <Button
-                    size="small"
-                    htmlType="submit"
-                    loading={savingWorklogExport}
-                    disabled={!configLoaded || worklogExport.minutes === null}
-                  >
-                    {t("settings.worklogExportSave")}
+                    <Switch aria-label={t("settings.checkUpdates")} checked={checkUpdates} onChange={toggleCheckUpdates} disabled={!configLoaded} />
+                  </div>
+                )}
+                <div className="row">
+                  <span className="lb">
+                    {instance.manualUpdates ? t("settings.checkUpdates") : t("settings.checkUpdatesNow")}
+                    {!instance.manualUpdates && <span className="hint">{t("settings.checkUpdatesNowHint")}</span>}
+                  </span>
+                  <Button size="small" loading={checkingUpdate} onClick={() => void checkUpdateNow()}>
+                    {instance.manualUpdates ? t("update.openReleases") : t("settings.checkUpdatesNowBtn")}
                   </Button>
                 </div>
-              </form>
-              {settingsOpen && configLoaded && (
-                <WorklogExportStatusPanel
-                  key={savedWorklogPath}
-                  interval={savedWorklogMinutes}
-                  disabled={savingWorklogExport || worklogExport.path.trim() !== savedWorklogPath}
-                />
-              )}
-              {/* 从这里开始的开关有网络代价或会打扰人——这正是它们默认关闭的原因，
-                  组标题把这条线画给用户看。齿轮的高亮逻辑与本组一致：本组有开启项才点亮 */}
-              <div className="grp">{t("settings.grpNetwork")}</div>
-              <div className="row">
-                <span className="lb">
-                  {t("settings.remoteRefreshInterval")}<span className="hint">{t("settings.remoteRefreshHint")}</span>
-                </span>
-                <InputNumber
-                  size="small"
-                  aria-label={t("settings.remoteRefreshInterval")}
-                  style={{ width: 96 }}
-                  min={0}
-                  precision={0}
-                  value={fetchMinutesInput}
-                  onChange={setFetchMinutesInput}
-                  onBlur={() => void saveRemoteRefreshInterval()}
-                  onPressEnter={(event) => event.currentTarget.blur()}
-                  disabled={!configLoaded || savingRemoteSettings}
-                />
+                {autostart.supported && (
+                  <div className="row">
+                    <span className="lb">
+                      {t("settings.autostart")}<span className="hint">{t("settings.autostartHint")}</span>
+                    </span>
+                    <Switch aria-label={t("settings.autostart")} checked={autostart.enabled} onChange={() => void toggleAutostart()} />
+                  </div>
+                )}
+                {instance.canQuit && (
+                  <div className="row">
+                    <span className="lb">
+                      {t("settings.quit")}<span className="hint">{t("settings.quitHint")}</span>
+                    </span>
+                    <Popconfirm
+                      title={t("settings.quitConfirm")}
+                      description={t("settings.quitHint")}
+                      okText={t("settings.quitBtn")}
+                      cancelText={t("modal.cancel")}
+                      onConfirm={() => void quitApp()}
+                    >
+                      <Button danger>
+                        {t("settings.quitBtn")}
+                      </Button>
+                    </Popconfirm>
+                  </div>
+                )}
               </div>
-              <div className="row">
-                <span className="lb">
-                  {t("settings.autoPull")}<span className="hint">{t("settings.autoPullHint")}</span>
-                </span>
-                <Switch size="small" aria-label={t("settings.autoPull")} checked={autoPull && autoFetchMinutes > 0} onChange={changeAutoPull} disabled={!configLoaded || savingRemoteSettings} />
-              </div>
-              <div className="row">
-                <span className="lb">
-                  {t("settings.notify")}<span className="hint">{t("settings.notifyHint")}</span>
-                </span>
-                <Switch size="small" aria-label={t("settings.notify")} checked={notifications} onChange={toggleNotifications} disabled={!configLoaded} />
-              </div>
-              {/* 更新检查：开关管的是「每次启动顺手问一句」，按钮管的是「现在问」。
-                  两件事分开是因为它们回答的不是同一个问题——用户可能不想让应用
-                  每次启动都联网，但此刻想知道有没有新版 */}
-              {!instance.manualUpdates && (
-                <div className="row">
-                  <span className="lb">
-                    {t("settings.checkUpdates")}<span className="hint">{t("settings.checkUpdatesHint")}</span>
-                  </span>
-                  <Switch size="small" aria-label={t("settings.checkUpdates")} checked={checkUpdates} onChange={toggleCheckUpdates} disabled={!configLoaded} />
-                </div>
-              )}
-              <div className="row">
-                <span className="lb">
-                  {instance.manualUpdates ? t("settings.checkUpdates") : t("settings.checkUpdatesNow")}
-                  {!instance.manualUpdates && <span className="hint">{t("settings.checkUpdatesNowHint")}</span>}
-                </span>
-                <Button size="small" loading={checkingUpdate} onClick={() => void checkUpdateNow()}>
-                  {instance.manualUpdates ? t("update.openReleases") : t("settings.checkUpdatesNowBtn")}
-                </Button>
-              </div>
-              {/* 系统：本机/本实例相关的两个动作。它们和上面的开关一样即时生效，
-                  所以是「常规」里的一个分组，不值得单开一栏——版本和 GitHub 链接搬去页脚之后，
-                  这一栏就只剩这两行了 */}
-              <div className="grp">{t("settings.grpSystem")}</div>
-              {autostart.supported && (
-                <div className="row">
-                  <span className="lb">
-                    {t("settings.autostart")}<span className="hint">{t("settings.autostartHint")}</span>
-                  </span>
-                  <Switch size="small" aria-label={t("settings.autostart")} checked={autostart.enabled} onChange={() => void toggleAutostart()} />
-                </div>
-              )}
-              {instance.canQuit && (
-                <div className="row">
-                  <span className="lb">
-                    {t("settings.quit")}<span className="hint">{t("settings.quitHint")}</span>
-                  </span>
-                  <Popconfirm
-                    title={t("settings.quitConfirm")}
-                    description={t("settings.quitHint")}
-                    okText={t("settings.quitBtn")}
-                    cancelText={t("modal.cancel")}
-                    onConfirm={() => void quitApp()}
-                  >
-                    <Button size="small" danger>
-                      {t("settings.quitBtn")}
-                    </Button>
-                  </Popconfirm>
-                </div>
-              )}
-            </div>
             )}
             {/* 扫描与打开方式独立成栏。open 只跟弹窗开合走、不跟分栏走：切到别的栏只是把它藏起来，
                 这样敲了一半还没保存的路径不会因为切栏被抹掉（代价是弹窗一开就拉一次 /api/config，
@@ -1736,37 +1738,11 @@ export default function App({
       </Modal>
 
       {view === "worklog" ? (
-        <WorklogView lastScanAt={lastScanAt} onOpenRepo={showRepoDetail} />
+        <WorklogView lastScanAt={lastScanAt} onOpenRepo={showRepoDetail} onOpenExport={() => openSettings("export")} />
       ) : view === "stats" ? (
         <StatsView lastScanAt={lastScanAt} onOpenRepo={showRepoDetail} />
       ) : view === "log" ? (
-        <main className="rr-main rr-secondary">
-          <div className="rr-board-head">
-            <h1>{t("log.title")}</h1>
-            {log.length > 0 && (
-              <Button onClick={() => setLog([])}>
-                {t("log.clear")}
-              </Button>
-            )}
-          </div>
-          {log.length === 0 ? (
-            <div className="rr-empty">{t("log.empty")}</div>
-          ) : (
-            <div className="rr-actlist rr-log-list">
-              {log.map((e) => (
-                <div className="r" key={e.t}>
-                  <span style={{ color: e.ok ? "var(--ok)" : "var(--crit)", fontFamily: "var(--mono)" }}>
-                    {e.ok ? "✓" : "✗"}
-                  </span>
-                  <span className="nm" style={{ color: "var(--text)" }}>
-                    {e.text}
-                  </span>
-                  <span className="ago">{new Date(e.t).toLocaleString(lang, { hour12: false })}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </main>
+        <LogView log={log} onClear={() => setLog([])} />
       ) : showStash ? (
         <main className="rr-main rr-secondary">
           <div className="rr-board-head">

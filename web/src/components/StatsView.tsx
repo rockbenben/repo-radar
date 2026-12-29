@@ -56,10 +56,13 @@ export function StatsView({ lastScanAt, onOpenRepo }: { lastScanAt: string | nul
     .slice(-10)
     .reverse()
 
-  const gauge = (v: number | string, k: string, cls = "") => (
+  const gauge = (v: number, k: string, icon: string, cls = "") => (
     <span className="cell">
-      <span className={`v${cls ? ` ${cls}` : ""}`}>{v}</span>
       <span className="k">{k}</span>
+      <span className={`v${cls ? ` ${cls}` : ""}`}>{v}</span>
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d={icon} />
+      </svg>
     </span>
   )
   const row = (a: ActivityItem, i: number) => (
@@ -95,32 +98,31 @@ export function StatsView({ lastScanAt, onOpenRepo }: { lastScanAt: string | nul
       ) : (
         <>
           <div className="rr-readout rr-stat-gauges">
-            {gauge(total, t("stats.commits"), "sig")}
-            {gauge(activeDays, t("stats.activeDays"))}
-            {gauge(nonEmpty.length, t("stats.activeRepos"), "ok")}
-            {gauge(empty, t("stats.emptyRepos"), empty > 0 ? "dim" : "")}
-            {gauge(activity.length, t("stats.totalRepos"))}
+            {gauge(total, t("stats.commits"), "M2 12h5m10 0h5M7 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0", "sig")}
+            {gauge(activeDays, t("stats.activeDays"), "M4 5h16v16H4zM8 3v4m8-4v4M4 10h16M9 15l2 2 4-4")}
+            {gauge(nonEmpty.length, t("stats.activeRepos"), "M2 12h5l3-9 4 18 3-9h5", "ok")}
+            {gauge(empty, t("stats.emptyRepos"), "M3 5h7l2 3h9v12H3z", "dim")}
+            {gauge(activity.length, t("stats.totalRepos"), "M12 3 2 8l10 5 10-5zM2 12l10 5 10-5M2 16l10 5 10-5")}
           </div>
 
           <section className="rr-stat-heatmap">
             <h2>{t("stats.heatmapTitle")}</h2>
             {/* legend 不能只给详情面板那张小图：这张才是主图（371 格、五档绿），
                 没有色阶说明的话深浅只是装饰，读者无从判断"深一点"到底多多少 */}
-            <Heatmap days={days} legend />
+            <Heatmap days={days} legend months />
           </section>
           <div className="rr-stat-lists">
             <section>
               <h2>{t("stats.recentActive")}</h2>
-              <div className="rr-actlist">{listHead}{top.map(row)}</div>
+              {top.length > 0 && <div className="rr-actlist">{listHead}{top.map(row)}</div>}
+              {stale.length === 0 && <div className="rr-actlist-empty">{t("stats.noStale")}</div>}
             </section>
-            <section>
-              {stale.length > 0 && <h2>{t("stats.staleTop", { n: stale.length })}</h2>}
-              {stale.length > 0 ? (
+            {stale.length > 0 && (
+              <section>
+                <h2>{t("stats.staleTop", { n: stale.length })}</h2>
                 <div className="rr-actlist">{listHead}{stale.map(row)}</div>
-              ) : (
-                <div className="rr-actlist-empty">{t("stats.noStale")}</div>
-              )}
-            </section>
+              </section>
+            )}
           </div>
         </>
       )}

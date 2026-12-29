@@ -199,6 +199,7 @@ it("offers the release page instead of an automatic-update toggle on macOS", asy
   render(<Harness />)
   switchToEnglish()
   act(() => screen.getByTitle("Settings").click())
+  fireEvent.click(await screen.findByRole("button", { name: "System" }))
   const button = await screen.findByRole("button", { name: "Open releases" })
   expect(screen.queryByRole("switch", { name: "Check for new versions" })).toBeNull()
   await act(async () => button.click())
@@ -209,6 +210,7 @@ it("saves a custom remote refresh interval independently of automatic pull", asy
   stubFetch([])
   render(<Harness />)
   act(() => screen.getByTitle("设置").click())
+  fireEvent.click(await screen.findByRole("button", { name: "联网与提醒" }))
   const interval = await screen.findByRole("spinbutton", { name: "远程刷新间隔（分钟）" })
   await waitFor(() => expect((interval as HTMLInputElement).disabled).toBe(false))
   fireEvent.focus(interval)
@@ -225,6 +227,7 @@ it("enables auto-pull without entering an interval and shows the saved shared sc
   stubFetch([])
   render(<Harness />)
   act(() => screen.getByTitle("设置").click())
+  fireEvent.click(await screen.findByRole("button", { name: "联网与提醒" }))
   const toggle = await screen.findByRole("switch", { name: "自动拉取" })
   await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false))
   vi.mocked(fetch).mockResolvedValueOnce(json({ ...CONFIG, autoPull: true, autoFetchMinutes: 60 }))
@@ -232,4 +235,22 @@ it("enables auto-pull without entering an interval and shows the saved shared sc
   const interval = screen.getByRole("spinbutton", { name: "远程刷新间隔（分钟）" }) as HTMLInputElement
   await waitFor(() => expect(interval.value).toBe("60"))
   expect(toggle.getAttribute("aria-checked")).toBe("true")
+})
+
+it("combines the log status and text filters and offers a reset when nothing matches", async () => {
+  localStorage.setItem("rr.view", "log")
+  localStorage.setItem("rr.log", JSON.stringify([
+    { t: 3, ok: true, text: "Pulled alpha" },
+    { t: 2, ok: false, text: "Conflict in alpha" },
+    { t: 1, ok: false, text: "Conflict in beta" },
+  ]))
+  stubFetch([])
+  render(<Harness />)
+  fireEvent.click(await screen.findByRole("radio", { name: /失败/ }))
+  const search = screen.getByRole("textbox", { name: "搜索操作日志" })
+  fireEvent.change(search, { target: { value: "ALPHA" } })
+  expect(logTexts()).toEqual(["Conflict in alpha"])
+  fireEvent.change(search, { target: { value: "gamma" } })
+  fireEvent.click(screen.getByRole("button", { name: "清除筛选" }))
+  expect(logTexts()).toEqual(["Pulled alpha", "Conflict in alpha", "Conflict in beta"])
 })
