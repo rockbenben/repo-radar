@@ -61,30 +61,19 @@ html,body,#root{height:100%}
   background:var(--accent-soft2);border-color:var(--sig);color:var(--hi)}
 .ant-segmented{border:1px solid var(--line)}
 .ant-segmented .ant-segmented-item-focused{outline-offset:-2px}
+.ant-input[dir="ltr"]{direction:ltr}
 body{margin:0;background:var(--ink);color:var(--text);font-family:var(--sans);
   -webkit-font-smoothing:antialiased;line-height:1.5}
 .mono{font-family:var(--mono)}
 .tnum{font-variant-numeric:tabular-nums}
 
-/* ---- 滚动条：Chromium 在 Windows 上默认画的那根，是整个界面里唯一不属于设计系统的控件 ---- */
-/* 默认样式是 17px 宽、浅灰轨道、外加上下两个箭头按钮。在这套深色面板里它是**最亮的一块**，
-   视线先被它抢走；两个箭头按钮在这个尺寸下也几乎点不中（各 17px）。
-   换成 10px 的细条：轨道透明、拇指是一根低对比度的圆角条、悬停才变亮、箭头按钮整个去掉。
-   刻意不写 scrollbar-width / scrollbar-color：Chromium 一旦认了这两个标准属性就会忽略
-   ::-webkit-scrollbar 伪元素，这里就白写了。Firefox 不在支持范围内（应用只在 Electron 里跑），
-   那边保持浏览器默认 */
-::-webkit-scrollbar{width:10px;height:10px}
-::-webkit-scrollbar-track{background:transparent}
-::-webkit-scrollbar-thumb{background:var(--dim2);border-radius:999px;
-  border:2px solid transparent;background-clip:content-box}
-::-webkit-scrollbar-thumb:hover{background:var(--dim);background-clip:content-box}
-::-webkit-scrollbar-corner{background:transparent}
-/* 箭头按钮：那两个小三角在 10px 宽的条里既挤又点不中。display:none 是 Chromium 唯一认的写法
-   （给 width/height:0 不生效） */
-::-webkit-scrollbar-button{display:none}
+/* 保留系统滚动条尺寸和操作方式，跟随当前主题取色。 */
+@media (forced-colors:none){
+  :root{scrollbar-color:var(--dim) transparent}
+}
 
 /* ---- Global navigation ---- */
-.rr-shell-header{background:var(--panel);position:sticky;top:0;z-index:20}
+.rr-shell-header{background:var(--panel);position:sticky;top:var(--window-title-height,0px);z-index:20}
 .rr-bar{display:flex;align-items:center;flex-wrap:wrap;gap:10px clamp(12px,2vw,26px);padding:11px clamp(16px,3vw,48px);
   border-bottom:1px solid var(--line)}
 .rr-bar-status{margin-inline-start:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -94,8 +83,16 @@ body{margin:0;background:var(--ink);color:var(--text);font-family:var(--sans);
 .rr-brand .d{color:var(--sig);padding-inline:2px}
 .rr-nav.ant-segmented{border-color:transparent;background:none;max-width:100%;overflow-x:auto}
 .rr-nav .ant-segmented-item-label{padding-inline:14px}
-.rr-window-bar{display:none}
-[data-window-controls-overlay] .rr-shell-header{app-region:drag}
+.rr-window-chrome{display:none}
+[data-window-controls-overlay]{
+  --window-title-height:calc(env(titlebar-area-y,0px) + env(titlebar-area-height,32px));
+  scroll-padding-block-start:var(--window-title-height)
+}
+[data-window-controls-overlay] body{padding-block-start:var(--window-title-height)}
+[data-window-controls-overlay] .rr-window-chrome{
+  display:block;position:fixed;inset:0 0 auto;height:var(--window-title-height);z-index:21;
+  background:var(--panel);padding-top:env(titlebar-area-y,0px)
+}
 [data-window-controls-overlay] .rr-window-bar{
   display:flex;align-items:center;direction:ltr;
   height:env(titlebar-area-height,32px);width:env(titlebar-area-width,100%);
@@ -107,28 +104,28 @@ body{margin:0;background:var(--ink);color:var(--text);font-family:var(--sans);
 [data-window-controls-overlay] .rr-bar{padding-block:6px;app-region:no-drag}
 /* 在小窗口里给浮层让出窗口按钮占据的区域。 */
 @media (max-width:1160px){
-  [data-window-controls-overlay]{--dialog-top:env(titlebar-area-height,32px)}
+  [data-window-controls-overlay]{--dialog-top:var(--window-title-height)}
   [data-window-controls-overlay] .ant-modal-wrap.ant-modal-centered{padding-top:var(--dialog-top)}
 }
 
-/* 设置弹窗底部的 GitHub 链接：整行、与上方设置项用细线分隔 */
-.rr-settings-gh{display:flex;align-items:center;gap:8px;margin-top:2px;padding-top:12px;border-top:1px solid var(--line);
+/* 设置弹窗底部的 GitHub 链接。 */
+.rr-settings-gh{display:flex;align-items:center;gap:8px;min-height:24px;
   color:var(--dim);font-size:12.5px;text-decoration:none;transition:color .12s}
 .rr-settings-gh:hover{color:var(--hi)}
 .rr-settings-gh svg{display:block;flex:none}
-.rr-settings-gh .ext{margin-left:auto;font-size:11px;opacity:.7}
+.rr-settings-gh .ext{font-size:11px;opacity:.7}
 /* 搜索框放大镜：与 placeholder 同灰度，聚焦时跟随文本色微亮 */
 .rr-search-ic{color:var(--dim);display:block}
 .ant-input-affix-wrapper-focused .rr-search-ic{color:var(--text)}
 /* 下拉角色图标：常驻的暗灰标记，不与选中值抢眼 */
 .rr-sel-ic{color:var(--dim);display:block;flex:none;margin-inline-end:2px}
 /* ⌘K：它是快捷键提示，就该长得像键帽——裸文本按钮看不出「按这个键」的含义 */
-.rr-kbd.ant-btn{font-family:var(--mono);font-size:11px;color:var(--dim);height:22px;padding:0 7px;
+.rr-kbd.ant-btn{font-family:var(--mono);font-size:11px;color:var(--dim);height:24px;padding:0 7px;
   border:1px solid var(--line);border-radius:5px;background:var(--panel3)}
 .rr-kbd.ant-btn:hover{color:var(--sig);border-color:var(--edge-h)}
 /* 命令面板行尾的「更多操作」：设计稿是紧凑描边 chip，不跟 antd 默认按钮同高 */
 .rr-palette-container{display:flex;flex-direction:column;max-height:calc(100dvh - 40px - var(--dialog-top,0px))}
-.rr-palette-container .ant-modal-header{flex:none}
+.rr-palette-container .ant-modal-header{flex:none;padding-inline-end:32px}
 .rr-palette-body{display:flex;flex-direction:column;min-height:0}
 .rr-palette-results{min-height:0;max-height:360px;overflow:auto;overscroll-behavior:contain;padding:6px}
 .rr-palette-input{width:100%;background:transparent;border:0;color:var(--hi);font-size:15px}
@@ -144,7 +141,8 @@ body{margin:0;background:var(--ink);color:var(--text);font-family:var(--sans);
 .rr-roots-list{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}
 .rr-roots-list .row{display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
 .rr-roots-list .p{font-family:var(--mono);font-size:12.5px;color:var(--text);flex:1;min-width:0;overflow-wrap:anywhere}
-.rr-roots-list .rm{background:none;border:0;color:var(--dim);cursor:pointer;font-size:13px;line-height:1;padding:3px 7px;border-radius:5px;flex:none}
+.rr-roots-list .rm{background:none;border:0;color:var(--dim);cursor:pointer;font-size:13px;line-height:1;
+  min-width:24px;min-height:24px;padding:3px 7px;border-radius:5px;flex:none}
 .rr-roots-list .rm:hover{color:var(--crit);background:rgba(var(--crit-rgb),.12)}
 .rr-roots-none{color:var(--dim);font-size:12.5px;padding:6px 0}
 
@@ -157,25 +155,21 @@ body{margin:0;background:var(--ink);color:var(--text);font-family:var(--sans);
 .rr-settings-container{display:flex;flex-direction:column;height:min(820px,calc(100dvh - 40px - var(--dialog-top,0px)))}
 .rr-settings-viewport,.rr-settings-body{min-height:0;flex:1;display:flex;flex-direction:column}
 .rr-settings-body{gap:14px}
-.rr-settings-body > .ant-segmented{flex:none;align-self:flex-start;max-width:100%}
-.rr-settings-body .rr-settings,.rr-settings-body .rr-scancfg{min-width:0;flex:1;min-height:0;
-  overflow:hidden auto;scrollbar-gutter:stable;padding-inline-end:8px}
+.rr-settings-body > .ant-segmented{flex:none;align-self:flex-start;max-width:100%;overflow-x:auto}
+.rr-settings-body .rr-settings,.rr-scancfg-fields{min-width:0;flex:1;min-height:0;
+  overflow:auto;scrollbar-gutter:stable;scroll-padding-block:4px;padding-block:4px;padding-inline:4px 8px}
+.rr-scancfg:not([hidden]){display:flex;flex-direction:column;flex:1;min-height:0}
+.rr-scancfg-adder{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.rr-scancfg-adder .ant-input{flex:1 1 11rem}
+.rr-scancfg-adder .ant-btn{max-width:100%}
 .rr-scancfg .ant-input:not(:disabled)::placeholder{color:var(--dim)}
 .rr-settings-footer{padding-block-start:10px;border-top:1px solid var(--line)}
-/* 页脚：左边版本读数，右边 GitHub。两者都不是设置项，与分栏无关，常驻在这里 */
 .rr-settings-foot{display:flex;align-items:center;gap:12px}
-.rr-settings-foot .rr-settings-gh{margin-inline-start:auto;margin-top:0;padding-top:0;border-top:0}
-.rr-settings-foot .rr-settings-gh .ext{margin-left:4px}
-.rr-settings-foot .rr-ver{margin-left:0}
-/* 「保存并重新扫描」跟着这一栏走，用细线与上面内容分开；并吸在这一栏滚动区底部（B-S1）——
-   roots/excludes/open 三段一长，按钮原本在正文末尾会滚出视野，用户加两条目录就找不到「保存」 */
-/* margin-inline-end:-8px + padding-inline-end:8px：背景与那条分隔细线往外铺 8px，
-   正好填掉滚动容器内边距在滚动条左侧留出的那条缝（否则吸底条右侧会露出一截异色带）；
-   内边距把按钮按回原位，所以按钮仍与上面各行的控件右对齐成一条竖线。
-   负边距只在横轴溢出——容器写的是 overflow:hidden auto（横轴 hidden），溢出被裁掉，不会长出横条 */
-.rr-scancfg-foot{position:sticky;bottom:0;display:flex;justify-content:flex-end;gap:8px;
-  padding-block:14px 2px;padding-inline-end:8px;margin-block-start:6px;margin-inline-end:-8px;
-  border-top:1px solid var(--line);background:var(--panel)}
+.rr-settings-foot .rr-settings-gh{margin-inline-start:auto;flex:none}
+.rr-settings-foot .rr-ver{font-family:var(--mono);font-size:12px;color:var(--dim);
+  overflow-wrap:anywhere;direction:ltr;unicode-bidi:isolate}
+.rr-scancfg-foot{display:flex;justify-content:flex-end;flex:none;
+  padding-block:8px 2px;border-top:1px solid var(--line)}
 /* 文案占用剩余宽度，控件对齐到行末。 */
 .rr-settings .row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:16px;padding:4px 0}
 .rr-settings .row > :last-child{justify-self:end;max-width:100%}
@@ -227,9 +221,6 @@ body{margin:0;background:var(--ink);color:var(--text);font-family:var(--sans);
 .rr-lamp-pick button[aria-pressed="false"] .d{background:transparent;box-shadow:inset 0 0 0 1px currentColor}
 .rr-lamp-pick button:hover{border-color:var(--edge-h)}
 .rr-lamp-pick button:focus-visible{outline:1px solid var(--sig);outline-offset:1px}
-/* 版本做成仪表读数芯片：mono + tabular-nums 装进读数框（复刻 .rr-readout） */
-.rr-settings .rr-ver{margin-left:auto;font-family:var(--mono);font-size:12px;font-weight:650;font-variant-numeric:tabular-nums;
-  color:var(--hi);border:1px solid var(--line);border-radius:6px;background:var(--readout-bg);padding:2px 9px;line-height:1.2}
 .rr-readout{display:flex;align-items:stretch;font-family:var(--mono);
   border:1px solid var(--line);border-radius:7px;background:var(--readout-bg);overflow:hidden}
 .rr-readout .cell{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;

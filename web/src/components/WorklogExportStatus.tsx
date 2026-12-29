@@ -13,7 +13,7 @@ function readStatus(value: unknown): WorklogExportStatus {
   return status
 }
 
-export function WorklogExportStatusPanel({ disabled }: { disabled: boolean }) {
+export function WorklogExportStatusPanel({ disabled, interval }: { disabled: boolean; interval: number }) {
   const { t, lang } = useI18n()
   const { message } = App.useApp()
   const [status, setStatus] = useState<WorklogExportStatus | null>(null)
@@ -65,6 +65,18 @@ export function WorklogExportStatusPanel({ disabled }: { disabled: boolean }) {
   }
 
   const dateLabel = (date: string) => new Date(date).toLocaleString(lang, { hour12: false })
+
+  // 自动导出关着、也从没成功导出过：目录、待导出 0、上次成功/失败全是空值，整块只是占位噪音。
+  // 只留一行说明，连「立即导出」一起收掉——这个状态下没有历史可看，要导出先在上方启用自动导出。
+  // 失败过（比如升级前点过手动导出）则保留原样：那条失败原因是唯一的诊断信息，不能吞。
+  if (!unavailable && status !== null && interval === 0 && status.lastSuccessAt === null && status.lastFailure === null) {
+    return (
+      <div className="row stack rr-worklog-export-status">
+        <span className="muted" role="status">{t("settings.worklogExportDisabled")}</span>
+      </div>
+    )
+  }
+
   return (
     <div className="row stack rr-worklog-export-status">
       <Button

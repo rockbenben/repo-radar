@@ -1,14 +1,19 @@
-<p align="center">
-  <img src="../../docs/images/board-en.jpg" width="900" alt="Plancia di repo·radar: spie di allerta in alto, coda «richiede intervento» sotto e una scheda per repo con branch, stato dell'albero di lavoro ed editor / terminale / cartella in un clic" />
-</p>
-
 # repo-radar
 
-> Piano 365 Open Source #027 · Una dashboard locale che tiene d'occhio tutti i tuoi repo Git e ti mostra quali hanno bisogno di te.
+Piano 365 Open Source #027 · Una dashboard locale che tiene d'occhio tutti i tuoi repo Git e ti mostra quali hanno bisogno di te.
+
+[⬇ Scarica per Windows · macOS · Linux](https://github.com/rockbenben/repo-radar/releases/latest)
+
+<details>
+<summary>🌐 Altre lingue</summary>
 
 [English](../../README.md) · [简体中文](../../README.zh.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Português](README.pt.md) · [Русский](README.ru.md) · **Italiano** · [العربية](README.ar.md) · [हिन्दी](README.hi.md) · [বাংলা](README.bn.md) · [ไทย](README.th.md) · [Türkçe](README.tr.md) · [Tiếng Việt](README.vi.md) · [Bahasa Indonesia](README.id.md)
 
-[⬇ Scarica per Windows · macOS · Linux](https://github.com/rockbenben/repo-radar/releases/latest)
+</details>
+
+<p align="center">
+  <img src="../../docs/images/board-en.jpg" width="900" alt="Plancia di repo·radar: spie di allerta in alto, coda «richiede intervento» sotto e una scheda per repo con branch, stato dell'albero di lavoro ed editor / terminale / cartella in un clic" />
+</p>
 
 Hai più repo Git di quanti tu ne possa tenere a mente. repo-radar li sorveglia tutti e ti mostra i pochi che ti servono adesso — gli altri puoi togliterli dalla testa.
 
@@ -27,7 +32,7 @@ Ciò che richiede un intervento sale in cima come coda: una voce per repo, per u
 | --- | --- | --- | --- |
 | Installazione | installer `.exe` | `.dmg` | `.AppImage` |
 | Chiusura della finestra | va nella tray | va nella tray | esce — usa **Avvia all'accesso** per tenerlo attivo |
-| Monitoraggio delle modifiche | tutti i repo sotto una directory di scansione | idem | i primi 200 repo (il limite si alza o si toglie nelle impostazioni) |
+| Monitoraggio delle modifiche | tutti i repo sotto una directory di scansione | idem | fino a 200 repo — prima i preferiti, poi i più attivi di recente (il limite si alza o si toglie nelle impostazioni) |
 
 È richiesto **macOS 13 (Ventura) o successivo**: Electron 44 ha abbandonato macOS 12 e questa build include Electron 45.
 
@@ -53,17 +58,17 @@ Una scheda per repo — colore di salute, branch, dettaglio dell'albero di lavor
 - **Salvare una vista** — qualsiasi filtro + ordinamento + raggruppamento, con un nome e riutilizzabile.
 - **Agire in blocco** — fetch / pull / push sui repo selezionati, o uno stesso comando shell in tutti. Un repo che fallisce non ferma mai gli altri.
 - **Lavorare sul posto** — il pannello di dettaglio committa con diff dal vivo, cambia branch, scarta modifiche, ripulisce i branch già mergiati e recupera PR e CI di GitHub su richiesta.
-- **Creare e spostare repo** — **+ Nuovo** crea un repo e lo mette subito in plancia; export / import del manifest porta la lista dei repo — percorsi, remote, gruppi, tag — su un'altra macchina.
+- **Creare e spostare repo** — **+ Nuovo** crea un repo e lo mette subito in plancia; export / import del manifest porta la lista dei repo — percorsi, remote, gruppi, tag — su un'altra macchina. In fase di import, i repo già sotto una directory di scansione risultano già tracciati invece di essere aggiunti di nuovo.
 
 Le spie in alto sono i tipi di allerta — nessun remote, HEAD distaccata, non pushato, non committato, indietro rispetto al remote, stash residuo. Spegni quelle che non ti interessano in ⚙ Impostazioni.
 
-Altre due schede: **Statistiche** (heatmap dei commit su un anno, repo più e meno attivi) e **Diario di lavoro** (copia un intervallo di date come report settimanale in Markdown).
+Altre due schede: **Statistiche** (heatmap dei commit su un anno, repo più e meno attivi) e **Diario di lavoro** (filtra per autore e copia un intervallo di date come report settimanale in Markdown; l'ultimo intervallo e autore vengono ricordati e, se il filtro per autore nasconde tutti i commit, viene spiegato).
 
 Tema scuro da plancia strumentale, localizzato in 18 lingue, contrasto del testo tarato su WCAG AA sia in chiaro sia in scuro.
 
 ## Restare aggiornati
 
-Di default: una riscansione di riserva ogni 30 minuti più quella manuale della barra. Una riscansione legge solo lo stato git locale — non contatta mai un remote per scoprire cosa è cambiato.
+Di default: una riscansione di riserva ogni 30 minuti più quella manuale della barra. La plancia mostra lo stato Git locale appena la scansione termina.
 
 La scansione automatica tramite monitoraggio dei file è **disattivata di default** e si attiva dalle impostazioni. È anch'essa solo locale, ma con più progetti che compilano insieme il buffer di notifiche del kernel va in overflow di continuo, e un overflow significa eventi persi di cui non ci si può più fidare — l'unica risposta sicura è un'altra riscansione, limitata con backoff esponenziale a una ogni 30 minuti al massimo. Anche così, un prezzo fisso troppo alto per uno strumento con cui dai un'occhiata a cosa è cambiato. Attivata, i repo aggiunti, eliminati o rinominati compaiono in pochi secondi.
 
@@ -71,7 +76,7 @@ Rinomina o sposta un repo e mantiene tag, preferito, stato di archivio e note. r
 
 Le scansioni complete leggono lo stato Git locale. Imposta un **Intervallo di aggiornamento remoto (minuti)** separato per mantenere aggiornate le informazioni a monte durante il lavoro. L'**Auto-pull** può anche avanzare rapidamente (fast-forward) i rami puliti dopo un aggiornamento pianificato. I dettagli del repository consentono di sovrascrivere l'auto-pull per quel repository.
 
-Per i repository GitHub, la colonna GitHub usa la CLI `gh` per aggiornare PR, issue e CI ogni 12 minuti e dopo ogni riscansione.
+La colonna GitHub legge PR, issue e CI con la CLI locale `gh`. Un controllo in background gira ogni 30 minuti e dopo ogni riscansione, e interroga solo i repository i cui risultati mancano o il cui ultimo aggiornamento riuscito risale a più di 28 minuti fa. Le copie locali dello stesso repository GitHub condividono una query per ciclo. Le query fallite mantengono il risultato precedente e riprovano più tardi; l'aggiornamento manuale nel pannello può riprovare subito e avvisa se `gh` manca o non hai effettuato l'accesso.
 
 ## Gira in silenzio in background
 
@@ -83,7 +88,7 @@ Attiva **Avvia all'accesso** e parte senza finestra insieme alla tua sessione. L
 
 ## Configurazione
 
-Directory da scansionare, cartelle escluse e comandi di apertura si modificano da ⚙ Impostazioni → Scansione e comandi di apertura. Il resto sta in `~/.repo-radar/config.json`, che raramente devi aprire; le scelte puramente estetiche (viste salvate, tema, lingua, registro attività) vivono nell'archiviazione del browser. L'elenco completo dei campi, i file di cache accanto e le variabili d'ambiente per una seconda istanza sono nel [riferimento di configurazione](../configuration.md).
+Directory da scansionare, cartelle escluse e comandi di apertura si modificano da ⚙ Impostazioni → Scansione e comandi di apertura. Il resto sta in `~/.repo-radar/config.json`, che raramente devi aprire; le scelte puramente estetiche (viste salvate, tema, lingua, registro attività, intervallo di date e autore del diario di lavoro) vivono nell'archiviazione del browser. L'elenco completo dei campi, i file di cache accanto e le variabili d'ambiente per una seconda istanza sono nel [riferimento di configurazione](../configuration.md).
 
 ## Limiti noti
 

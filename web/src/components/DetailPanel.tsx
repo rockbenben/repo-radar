@@ -816,8 +816,8 @@ export function DetailPanel({
             ) : gh === "loading" ? (
               <div className="issue info">{t("detail.querying")}</div>
             ) : !gh.ok ? (
-              /* gh 的报错分两类：服务端给的**错误码**（没装 gh / 没登录）按当前语言翻译；
-                 原样透传的 gh 原文（如 GraphQL 报错）保持原样——那里面有诊断价值 */
+              /* 服务端只回**错误码**（没装 gh / 没登录 / 查询失败），文案按当前语言渲染；
+                 gh 的英文原文留在服务端日志，不再原样摊给用户 */
               <div className="issue warn">{errText(t, gh.error) || t("detail.queryFail")}</div>
             ) : (
               <>

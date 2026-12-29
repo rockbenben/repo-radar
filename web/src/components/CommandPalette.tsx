@@ -64,7 +64,7 @@ export function CommandPalette({
       open={open}
       onCancel={onClose}
       footer={null}
-      closable={false}
+      closable={{ "aria-label": t("common.close") }}
       width={560}
       centered
       title={t("palette.title")}

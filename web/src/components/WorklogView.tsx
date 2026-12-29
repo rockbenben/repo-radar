@@ -1,6 +1,7 @@
 import { App as AntdApp, Button, Segmented, Select } from "antd"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { gt, useT } from "../i18n"
+import { pref, savePref } from "../lib/prefs"
 import { ymd } from "../lib/time"
 import type { WorklogCommit, WorklogResponse } from "../types"
 
@@ -16,17 +17,47 @@ const escMd = (s: string) => s.replace(/([\\`*_[\]#|<>~])/g, "\\$1")
 
 const PRESETS = [0, 2, 6, 29] // 今天 / 近3天 / 近7天 / 近30天（含今天）
 
+// 上次的工作记录筛选（日期区间 + 提交人）。键经 prefs 加 rr. 前缀 → localStorage 里的 rr.worklog
+const FILTER_KEY = "worklog"
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/
+
+/** 读取上次的筛选。只接受形状合法的值：日期必须是 YYYY-MM-DD 且先后有序，
+ *  坏了就整体退回默认值——localStorage 是用户可手改的，坏数据不该把界面卡在空区间上。 */
+function readSavedFilter(): { since?: string; until?: string; author?: string } {
+  const raw = pref(FILTER_KEY, "")
+  if (raw === "") return {}
+  try {
+    const saved = JSON.parse(raw) as Record<string, unknown>
+    const since = typeof saved.since === "string" && ISO_DAY.test(saved.since) ? saved.since : undefined
+    const until = typeof saved.until === "string" && ISO_DAY.test(saved.until) ? saved.until : undefined
+    const rangeOk = since !== undefined && until !== undefined && since <= until
+    return {
+      ...(rangeOk ? { since, until } : {}),
+      ...(typeof saved.author === "string" ? { author: saved.author } : {}),
+    }
+  } catch {
+    return {}
+  }
+}
+
 export function WorklogView({ lastScanAt, onOpenRepo }: { lastScanAt: string | null; onOpenRepo: (id: string) => void }) {
   const t = useT()
   const { message } = AntdApp.useApp()
-  const [since, setSince] = useState(() => daysAgo(6))
-  const [until, setUntil] = useState(() => ymd(new Date()))
+  const [saved] = useState(readSavedFilter) // 只读一次：重渲不重读，避免覆盖用户刚做的修改
+  const [since, setSince] = useState(() => saved.since ?? daysAgo(6))
+  const [until, setUntil] = useState(() => saved.until ?? ymd(new Date()))
   const [data, setData] = useState<WorklogCommit[] | null>(null)
   const [failed, setFailed] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const [me, setMe] = useState<WorklogResponse["me"]>(null)
-  const [author, setAuthor] = useState<string>(ALL) // 选中的提交人邮箱；ALL = 全部
-  const authorInited = useRef(false) // 只在首个响应把默认设成「只看我」，之后尊重用户选择
+  const [author, setAuthor] = useState<string>(() => saved.author ?? ALL) // 选中的提交人邮箱；ALL = 全部
+  // 只在首个响应把默认设成「只看我」，之后尊重用户选择；上次存过选择（哪怕是「全部」）就不再改
+  const authorInited = useRef(saved.author !== undefined)
+
+  // 变更写回：下次打开仍停在同一个人、同一段时间上；首次访问写入的就是当天的默认区间
+  useEffect(() => {
+    savePref(FILTER_KEY, JSON.stringify({ since, until, author }))
+  }, [since, until, author])
 
   // biome-ignore-start lint/correctness/useExhaustiveDependencies: lastScanAt 用于扫描完成后重新读取同一日期范围。
   useEffect(() => {
@@ -161,7 +192,14 @@ export function WorklogView({ lastScanAt, onOpenRepo }: { lastScanAt: string | n
       ) : data === null ? (
         <div className="rr-empty">{t("worklog.loading")}</div>
       ) : shown.length === 0 ? (
-        <div className="rr-empty">{t("worklog.empty")}</div>
+        // 有提交但被「提交人」筛选全挡掉时，「这段时间没有提交记录」是假话：记录在，只是作者不是
+        // 默认的「只看我」。默认筛选来自 git 身份，仓库里如果有同事/bot/另一套邮箱的提交，用户第一眼
+        // 就会看到空态并以为工作记录没数据。此时改说清原因，并把筛选器里那一项念出来（{all}）。
+        <div className="rr-empty">
+          {author !== ALL && data.length > 0
+            ? t("worklog.emptyFiltered", { all: t("worklog.authorAll") })
+            : t("worklog.empty")}
+        </div>
       ) : (
         groups.map(([day, cs]) => (
           <section key={day} className="rr-wl-day">

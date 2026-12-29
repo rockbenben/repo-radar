@@ -5,6 +5,7 @@ import type { RepoStatus, WorklogExportStatus } from "./types"
 import { usesPerRepoWatching } from "./watch-strategy"
 import type { RepoWatcher, WatchedRepo } from "./watcher"
 import { exportWorklog, pendingWorklogDates, worklogArchiveDir, worklogExportHistory } from "./worklog-export"
+import type { WorklogIndex } from "./worklog-index"
 
 /** 监听覆盖情况：total 是本该监听的仓库数（非归档），watched 取自 watcher 的真实覆盖数——
  *  不是配置算出来的应然值。某个 root 挂不上时，coverage 必须如实变低，不能装作全覆盖 */
@@ -14,6 +15,7 @@ interface WatchCoverage {
 }
 
 export interface AutomationDeps {
+  worklogIndex?: WorklogIndex
   configFile: string
   watcher: RepoWatcher
   listRepos: () => RepoStatus[]
@@ -248,7 +250,7 @@ export function createAutomation(deps: AutomationDeps): Automation {
       failure = reason
       log(`[repo-radar] Worklog export failed: ${reason}`)
     }
-    const task = exportWorklog(target.file, listRepos(), isCurrent, reportFailure)
+    const task = exportWorklog(target.file, listRepos(), isCurrent, reportFailure, deps.worklogIndex)
       .catch((err) => reportFailure(err instanceof Error ? err.message : String(err)))
       .then(() => {
         if (!isCurrent()) return false

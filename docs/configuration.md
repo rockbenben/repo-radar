@@ -1,16 +1,16 @@
 # Configuration reference
 
 Per-repo data and behaviour live in `~/.repo-radar/config.json`. Pure display choices — saved views,
-theme, language, the activity log, which alert lamps are hidden — live in origin-scoped browser
-storage instead (see *Why port 17420*), so they follow the port, not this file. The common config
-fields are covered in the README; this page is the rest.
+theme, language, the activity log, which alert lamps are hidden, the Worklog date range and author
+filter — live in origin-scoped browser storage instead (see *Why port 17420*), so they follow the
+port, not this file. The common config fields are covered in the README; this page is the rest.
 
 ## Fields
 
 | Field | What it does |
 | --- | --- |
 | `roots` / `excludes` | where to scan (finds `.git` up to 6 deep, skipping dot-folders and not following symlinks) and which folder names to skip |
-| `manualRepos` | repos added outside the roots. Unlike scanned repos these are **not** tracked by identity: rename or move one and its card errors until you fix the path here |
+| `manualRepos` | repos added outside the roots. Unlike scanned repos these are **not** tracked by identity: rename or move one and its card errors until you fix the path here. Manifest import only adds paths outside every scan root; entries already under a root count as already tracked and are not written here. Tags and groups from the manifest are restored only for the entries it adds |
 | `health` | `{ staleDays, disabledRules }` — tune the "stale" threshold or switch off individual checks |
 | `open` | editor, terminal, and folder commands. The built-in values select platform defaults. Custom values take an executable and arguments, with quotes around arguments containing spaces. `{path}` is inserted as literal text in an argument. For shell pipelines or command sequences, use a separate executable script |
 | `autoWatch` / `autoScanMinutes` / `watchLimit` / `notifications` | background behaviour. Only `autoScanMinutes` (30) is on by default |
@@ -40,16 +40,39 @@ On upgrade, an existing remote refresh interval takes precedence. A configuratio
 enabled remote updates globally on scans uses its former scan interval as the initial remote
 refresh interval.
 
+## Local worklog index
+
+The worklog page and exports share `worklog-index.sqlite` beside the active configuration.
+Opening the page can create this file even when automatic export is off. It stores up to
+50,000 non-merge commits per active repository, including subjects, authors, email addresses,
+dates, and abbreviated hashes. Keep it private.
+
+Each query reads the contents of HEAD, local branch refs, packed refs, and configuration
+files before reusing history. A change refreshes the affected repository. The index writes
+only changed days and removes days that disappeared. It also drops repositories outside
+the active set. After a restart Git checks configuration sources and identity again.
+
+Ordinary repositories with unchanged inputs can serve repeated queries without starting
+Git. If the app cannot validate the inputs, it asks Git directly. This includes config
+includes, shallow clones, replacement refs, and reftable storage. If SQLite is unavailable
+or the database cannot be read, queries also use Git directly.
+To rebuild the index, quit Repo Radar and remove only `worklog-index.sqlite`.
+The next worklog query rebuilds it. Your exported snapshots and archives stay in place.
+
 ## Automatic worklog export
 
 Open **Settings → General → Automatic worklog export**. Set a positive interval to enable export.
 Leave the path blank to write `worklog.json` beside the active configuration file
 (`~/.repo-radar/worklog.json` by default), or enter an absolute path to a `.json` file.
 The first scheduled export runs after the initial repository scan or when you enable export
-while the app is running. **Export now** uses the saved destination after the initial scan,
-including when the interval is set to 0. It refreshes today's record and fills missing dates.
-The settings panel shows the archive folder, missing dates, last fully successful export time,
-and the most recent failure for that destination. A partial export keeps the previous success time.
+while the app is running. The settings panel shows the archive folder, missing dates, last fully
+successful export time, and the most recent failure for that destination; a partial export keeps
+the previous success time. When automatic export is off and nothing has been exported or failed
+yet, the panel collapses to a single line saying so and hides **Export now**. Once automatic
+export is on, or an earlier export or failure is recorded, **Export now** uses the saved
+destination after the initial scan, including when the interval is set to 0; it refreshes today's
+record and fills missing dates. Export history is stored beside the config in
+`<config file>.worklog-status`.
 
 Each export atomically replaces the previous UTF-8 JSON snapshot and covers the last 30 local
 calendar days, including today. It includes all authors, using the same commit selection as the
@@ -96,17 +119,18 @@ The desktop shell also maintains lightweight state files in this folder:
 - `window-state.json` — remembers window position, size, and maximized state across runs.
 - `autostart-state.json` — desktop-only one-time migration ledger for autostart settings.
 - `version-state.json` — tracks the previously run app version; when the version increments, repo-radar clears Electron's HTTP cache before loading the interface to prevent stale bundled assets.
-- `repo-radar.log` — application console tee log for diagnosing startup and background issues.
+- `logs/repo-radar.log` — application console tee log for diagnosing startup and background issues.
 - `electron-userData/` — created only when running with a custom `REPO_RADAR_CONFIG` to give secondary instances their own single-instance lock domain and isolated web storage.
 
 ## Environment variables
 
-`REPO_RADAR_CONFIG` and `REPO_RADAR_PORT` (default 17420) override the config path and port. Set
-**both** to run a second, fully independent instance — useful for demos and screenshots.
+`REPO_RADAR_CONFIG` (an absolute path; relative paths are rejected at startup) and
+`REPO_RADAR_PORT` (default 17420) override the config path and port. Set **both** to run a second,
+fully independent instance — useful for demos and screenshots.
 
 ## Why port 17420
 
-It sits above the OS dynamic port range on purpose. Windows uses 49152–65535 by default but
+It sits outside the OS dynamic port range on purpose. Windows uses 49152–65535 by default but
 1024–15000 once Hyper-V/WSL2 is installed, and the system reserves whole blocks out of the active
 range: a port inside one fails to bind with `EACCES`, and the blocks move across reboots.
 

@@ -2,11 +2,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, describe, expect, it, vi } from "vitest"
-import * as worklog from "../src/worklog"
+import { getRepoStatus } from "../src/git"
+import { getWorklog } from "../src/worklog"
 import { exportWorklog } from "../src/worklog-export"
 import { cleanupFixtures, makeRepoWithDates } from "./fixtures"
-
-const { getWorklog } = worklog
 
 afterAll(cleanupFixtures)
 
@@ -55,37 +54,34 @@ describe("getWorklog", () => {
   })
 })
 
-it("preserves successful daily files and retries missing days after incomplete Git results", async () => {
+it("preserves daily files when a scan failed and fills the gap after recovery", async () => {
+  const repo = await getRepoStatus(makeRepoWithDates(["2026-07-14T12:00:00", "2026-07-15T12:00:00"]))
   const dir = mkdtempSync(join(tmpdir(), "rr-worklog-archive-"))
   const file = join(dir, "worklog.json")
   const previous = join(dir, "archive", "2026", "07", "2026-07-14.json")
   const missing = join(dir, "archive", "2026", "07", "2026-07-15.json")
   const log = vi.fn()
-  const query = vi.spyOn(worklog, "queryWorklog").mockImplementation(async (_, since, until) => ({
-    since,
-    until,
-    commits: [],
-    failed: [],
-    me: null,
-  }))
   try {
     vi.useFakeTimers({ toFake: ["Date"] })
     vi.setSystemTime(new Date(2026, 6, 14, 15))
-    await exportWorklog(file, [], () => true, log)
+    await exportWorklog(file, [repo], () => true, log)
     const saved = readFileSync(previous, "utf8")
+    expect(JSON.parse(saved).commits).toHaveLength(1)
 
     vi.setSystemTime(new Date(2026, 6, 15, 15))
-    query.mockImplementationOnce(async (_, since, until) => ({ since, until, commits: [], failed: ["offline"], me: null }))
-    await exportWorklog(file, [], () => true, log)
+    const offline = { ...repo, displayName: "offline", error: "scan failed" }
+    const archived = { ...offline, id: "archived", displayName: "archived", archived: true }
+    await exportWorklog(file, [offline, archived], () => true, log)
     expect(readFileSync(previous, "utf8")).toBe(saved)
     expect(existsSync(missing)).toBe(false)
     expect(JSON.parse(readFileSync(file, "utf8")).failed).toEqual(["offline"])
     expect(log).toHaveBeenCalledWith(expect.stringContaining("Incomplete Git results for: offline"))
 
-    await exportWorklog(file, [], () => true, log)
-    expect(JSON.parse(readFileSync(missing, "utf8"))).toMatchObject({ since: "2026-07-15", until: "2026-07-15", failed: [] })
+    await exportWorklog(file, [repo], () => true, log)
+    expect(JSON.parse(readFileSync(missing, "utf8"))).toMatchObject({
+      since: "2026-07-15", until: "2026-07-15", failed: [], commits: [{ day: "2026-07-15" }],
+    })
   } finally {
-    query.mockRestore()
     vi.useRealTimers()
     rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
   }

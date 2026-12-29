@@ -18,7 +18,7 @@ const OPEN_ROWS: { key: keyof OpenCommands; tk: string }[] = [
  * 切栏不重拉（hidden 只藏不卸载，打字打到一半不会因为切栏被抹掉）。
  * 这是「zero-config」承诺的补全——下载即用的用户不该被迫去手改 JSON（还要懂反斜杠转义）。
  * 打开方式尤其：默认值 code / wt / explorer 是 Windows + VS Code 的组合，换个机器就是
- * 点了「在编辑器打开」毫无反应（openTarget 的失败只进控制台日志），而界面上原本无处可改。
+ * 点了「在编辑器打开」只会看到「找不到该程序」的提示，而界面上原本无处可改。
  */
 export function ScanConfigEditor({
   open,
@@ -147,8 +147,14 @@ export function ScanConfigEditor({
       {items.map((p, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: 路径可重复出现且整单编辑，行位即身份
         <div key={i} className="row">
-          <span className="p">{p}</span>
-          <button type="button" className="rm" title={t("common.remove")} onClick={() => remove(i)}>
+          <span className="p" dir="ltr">{p}</span>
+          <button
+            type="button"
+            className="rm"
+            aria-label={`${t("common.remove")} ${p}`}
+            title={t("common.remove")}
+            onClick={() => remove(i)}
+          >
             ✕
           </button>
         </div>
@@ -169,10 +175,19 @@ export function ScanConfigEditor({
 
   // 加载完成前禁用：/api/config 慢下来时（扫描是同步的，几百个仓库能把事件循环堵上几秒）
   // 用户敲进去的那条会被随后到达的响应整份覆盖掉，而保存一直是禁用的，他连提交的机会都没有
-  const adder = (value: string, set: (v: string) => void, add: () => void, placeholder: string, onPick?: () => Promise<void>) => (
-    <div style={{ display: "flex", gap: 8 }}>
+  const adder = (
+    value: string,
+    set: (v: string) => void,
+    add: () => void,
+    label: string,
+    placeholder: string,
+    onPick?: () => Promise<void>,
+  ) => (
+    <div className="rr-scancfg-adder">
       <Input
         size="small"
+        aria-label={label}
+        dir="ltr"
         value={value}
         disabled={!loaded}
         onChange={(e) => set(e.target.value)}
@@ -193,53 +208,54 @@ export function ScanConfigEditor({
 
   return (
     <div className="rr-scancfg" hidden={hidden}>
-      {/* 加载失败：只留这一条说明 + 重试，三段一个都不渲染。空列表和空输入框会被读成
-          「你还没配置过」「我的命令没了」，而实际情况是「不知道」——用户会跑去手改
-          config.json 抢救一份根本没丢的配置。错误 toast 会自己消失，指望不上 */}
-      {loadFailed ? (
-        <div className="rr-roots-list">
-          <div className="rr-roots-none">
-            {t("roots.loadFailed")}{" "}
-            <Button size="small" type="link" onClick={() => setReloadTick((v) => v + 1)}>
-              {t("common.retry")}
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <>
-          <div className="rr-sect first">{t("roots.title")}</div>
-          <div className="rr-roots-hint" title={t("roots.depthHint")}>{t("roots.hint")}</div>
-          {list(roots, (i) => setRoots(roots.filter((_, n) => n !== i)), t("roots.none"))}
-          {adder(input, setInput, () => {
-            setRoots(merged(roots, input))
-            setInput("")
-          }, t("roots.placeholder"), pickRoot)}
-
-          <div className="rr-sect">{t("excludes.title")}</div>
-          <div className="rr-roots-hint">{t("excludes.hint")}</div>
-          {list(excludes, (i) => setExcludes(excludes.filter((_, n) => n !== i)), null)}
-          {adder(exInput, setExInput, () => {
-            setExcludes(merged(excludes, dirName(exInput)))
-            setExInput("")
-          }, t("excludes.placeholder"))}
-
-          <div className="rr-sect">{t("open.title")}</div>
-          <div className="rr-roots-hint">{t("open.hint")}</div>
-          {OPEN_ROWS.map(({ key, tk }) => (
-            <div key={key} className="rr-cmd-row">
-              <span className="lb">{t(tk)}</span>
-              <Input
-                size="small"
-                className="mono"
-                value={openCmds[key]}
-                disabled={!loaded}
-                onChange={(e) => setOpenCmds({ ...openCmds, [key]: e.target.value })}
-                placeholder={t("open.placeholder")}
-              />
+      <div className="rr-scancfg-fields">
+        {loadFailed ? (
+          <div className="rr-roots-list">
+            <div className="rr-roots-none">
+              {t("roots.loadFailed")}{" "}
+              <Button size="small" type="link" onClick={() => setReloadTick((v) => v + 1)}>
+                {t("common.retry")}
+              </Button>
             </div>
-          ))}
-        </>
-      )}
+          </div>
+        ) : (
+          <>
+            <div className="rr-sect first">{t("roots.title")}</div>
+            <div className="rr-roots-hint" title={t("roots.depthHint")}>{t("roots.hint")}</div>
+            {list(roots, (i) => setRoots(roots.filter((_, n) => n !== i)), t("roots.none"))}
+            {adder(input, setInput, () => {
+              setRoots(merged(roots, input))
+              setInput("")
+            }, t("roots.title"), t("roots.placeholder"), pickRoot)}
+
+            <div className="rr-sect">{t("excludes.title")}</div>
+            <div className="rr-roots-hint">{t("excludes.hint")}</div>
+            {list(excludes, (i) => setExcludes(excludes.filter((_, n) => n !== i)), null)}
+            {adder(exInput, setExInput, () => {
+              setExcludes(merged(excludes, dirName(exInput)))
+              setExInput("")
+            }, t("excludes.title"), t("excludes.placeholder"))}
+
+            <div className="rr-sect">{t("open.title")}</div>
+            <div className="rr-roots-hint">{t("open.hint")}</div>
+            {OPEN_ROWS.map(({ key, tk }) => (
+              <div key={key} className="rr-cmd-row">
+                <label className="lb" htmlFor={`rr-open-${key}`}>{t(tk)}</label>
+                <Input
+                  id={`rr-open-${key}`}
+                  dir="ltr"
+                  size="small"
+                  className="mono"
+                  value={openCmds[key]}
+                  disabled={!loaded}
+                  onChange={(e) => setOpenCmds({ ...openCmds, [key]: e.target.value })}
+                  placeholder={t("open.placeholder")}
+                />
+              </div>
+            ))}
+          </>
+        )}
+      </div>
       {/* 保存按钮跟着这一栏走，不放进弹窗的公共 footer：这一栏是**显式保存**（改完要重扫才生效），
           而「常规」「系统」两栏的开关是即时生效的。公共 footer 会让人以为那些开关也要按了才算 */}
       <div className="rr-scancfg-foot">

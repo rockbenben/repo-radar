@@ -11,6 +11,11 @@ const ERR_KEY: Record<string, string> = {
   parentNotUnderRoot: "err.parentNotUnderRoot",
   targetExists: "err.targetExists",
   urlInvalid: "err.urlInvalid",
+  // 打开编辑器/终端/目录失败（spawn 不到程序）：码后面跟的是程序名
+  openFailed: "err.openFailed",
+  // 仓库路径失效：手动仓库与扫描根下的仓库要分开说，前者只能改配置文件
+  manualReposGone: "err.manualReposGone",
+  scanRootPathGone: "err.scanRootPathGone",
   renameFailed: "err.renameFailed",
   ghMissing: "err.ghMissing",
   ghNotLoggedIn: "err.ghNotLoggedIn",
@@ -25,7 +30,7 @@ const ERR_KEY: Record<string, string> = {
 
 /**
  * 服务端的错误字符串 → 当前语言的说明。
- * 不认识的码（原样透传的 git / gh 报错）原样显示——那里面有诊断价值，不能被吞掉。
+ * 不认识的码（原样透传的 git / 命令报错）原样显示——那里面有诊断价值，不能被吞掉。
  */
 export function errText(t: TFunc, raw: string | null | undefined): string {
   if (!raw) return ""

@@ -111,6 +111,9 @@ describe("locale 键的实际使用", () => {
       "err.ghMissing",
       "err.ghNotLoggedIn",
       "err.ghQueryFailed",
+      "err.openFailed",
+      "err.manualReposGone",
+      "err.scanRootPathGone",
     ]
     expect(dynamic.filter((k) => !(k in dict))).toEqual([])
   })

@@ -1,14 +1,19 @@
-<p align="center">
-  <img src="../../docs/images/board-en.jpg" width="900" alt="Tablero de repo·radar: indicadores de alerta arriba, cola «necesita acción» debajo y una tarjeta por repo con rama, estado del árbol de trabajo y editor / terminal / carpeta en un clic" />
-</p>
-
 # repo-radar
 
-> Plan 365 de código abierto #027 · Un panel local que vigila todos tus repos Git y te muestra cuáles te necesitan.
+Plan 365 de código abierto #027 · Un panel local que vigila todos tus repos Git y te muestra cuáles te necesitan.
+
+[⬇ Descargar para Windows · macOS · Linux](https://github.com/rockbenben/repo-radar/releases/latest)
+
+<details>
+<summary>🌐 Otros idiomas</summary>
 
 [English](../../README.md) · [简体中文](../../README.zh.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · **Español** · [Français](README.fr.md) · [Deutsch](README.de.md) · [Português](README.pt.md) · [Русский](README.ru.md) · [Italiano](README.it.md) · [العربية](README.ar.md) · [हिन्दी](README.hi.md) · [বাংলা](README.bn.md) · [ไทย](README.th.md) · [Türkçe](README.tr.md) · [Tiếng Việt](README.vi.md) · [Bahasa Indonesia](README.id.md)
 
-[⬇ Descargar para Windows · macOS · Linux](https://github.com/rockbenben/repo-radar/releases/latest)
+</details>
+
+<p align="center">
+  <img src="../../docs/images/board-en.jpg" width="900" alt="Tablero de repo·radar: indicadores de alerta arriba, cola «necesita acción» debajo y una tarjeta por repo con rama, estado del árbol de trabajo y editor / terminal / carpeta en un clic" />
+</p>
 
 Tienes más repos de Git de los que puedes seguir de memoria. repo-radar los vigila todos y te muestra los pocos que te necesitan ahora — el resto puede salir de tu cabeza.
 
@@ -27,7 +32,7 @@ Lo que requiere acción sube arriba como una cola: una entrada por repo, por urg
 | --- | --- | --- | --- |
 | Instalación | instalador `.exe` | `.dmg` | `.AppImage` |
 | Cerrar la ventana | va a la bandeja | va a la bandeja | se cierra — usa **Iniciar al iniciar sesión** para mantenerlo |
-| Vigilancia de cambios | todos los repos bajo un directorio de escaneo | igual | los primeros 200 repos (el tope se sube o se quita en ajustes) |
+| Vigilancia de cambios | todos los repos bajo un directorio de escaneo | igual | hasta 200 repos — primero los favoritos y luego los más activos recientemente (el tope se sube o se quita en ajustes) |
 
 **Se requiere macOS 13 (Ventura) o posterior**: Electron 44 dejó de admitir macOS 12, y esta compilación incluye Electron 45.
 
@@ -53,17 +58,17 @@ Una tarjeta por repo — color de salud, rama, desglose del árbol de trabajo, a
 - **Guardar una vista** — cualquier filtro + orden + agrupación, con nombre y reutilizable.
 - **Actuar en lote** — fetch / pull / push sobre los repos seleccionados, o un mismo comando de shell en todos. Que uno falle nunca detiene al resto.
 - **Trabajar en el sitio** — el panel de detalle hace commit con diff en vivo, cambia de rama, descarta cambios, limpia ramas fusionadas y trae PR y CI de GitHub bajo demanda.
-- **Crear y mover repos** — **+ Nuevo** crea un repo y lo pone directamente en el tablero; exportar / importar el manifiesto lleva la lista de repos — rutas, remotos, grupos, etiquetas — a otra máquina.
+- **Crear y mover repos** — **+ Nuevo** crea un repo y lo pone directamente en el tablero; exportar / importar el manifiesto lleva la lista de repos — rutas, remotos, grupos, etiquetas — a otra máquina. Al importar, los repos que ya están bajo un directorio de escaneo cuentan como ya seguidos en vez de añadirse otra vez.
 
 Los indicadores de arriba son los tipos de alerta — sin remoto, HEAD desvinculado, sin push, sin commit, detrás del remoto, stash pendiente. Apaga los que no te importen en ⚙ Ajustes.
 
-Dos pestañas más: **Estadísticas** (heatmap de commits de un año, repos más y menos activos) y **Registro de trabajo** (copiar un rango de fechas como informe semanal en Markdown).
+Dos pestañas más: **Estadísticas** (heatmap de commits de un año, repos más y menos activos) y **Registro de trabajo** (filtra por autor y copia un rango de fechas como informe semanal en Markdown; se recuerdan el último rango y autor, y si el filtro de autor oculta todos los commits, lo explica).
 
 Tema oscuro de cabina de instrumentos, localizado a 18 idiomas, con el contraste del texto ajustado a WCAG AA en claro y en oscuro.
 
 ## Mantenerse al día
 
-Por defecto: un reescaneo de respaldo cada 30 minutos más el reescaneo manual de la barra. Un reescaneo solo lee el estado local de git — nunca contacta un remoto para descubrir qué cambió.
+Por defecto: un reescaneo de respaldo cada 30 minutos más el reescaneo manual de la barra. El tablero muestra el estado local de Git en cuanto termina el escaneo.
 
 El escaneo automático por vigilancia de archivos está **desactivado por defecto** y se activa en ajustes. También es local, pero con varios proyectos compilando a la vez el búfer de notificaciones del kernel se desborda sin parar, y un desbordamiento significa eventos perdidos en los que ya no se puede confiar — la única respuesta segura es otro reescaneo, limitado con backoff exponencial a uno cada 30 minutos como máximo. Aun así, un precio fijo demasiado alto para una herramienta de echar un vistazo. Activado, los repos nuevos, borrados o renombrados aparecen en segundos.
 
@@ -71,7 +76,7 @@ Renombra o mueve un repo y conserva etiquetas, favorito, estado de archivo y not
 
 Los escaneos completos leen el estado local de Git. Configura un **Intervalo de actualización remota (minutos)** independiente para mantener al día la información upstream mientras trabajas. El **Auto-pull** también puede avanzar rápidamente (fast-forward) las ramas limpias tras una actualización programada. Los detalles del repositorio te permiten anular la política de auto-pull para ese repositorio.
 
-Para los repositorios de GitHub, la columna de GitHub utiliza la CLI `gh` para actualizar PR, issues y CI cada 12 minutos y tras cada reescaneo.
+La columna de GitHub lee PR, issues y CI con la CLI local `gh`. Una comprobación en segundo plano se ejecuta cada 30 minutos y tras cada reescaneo, y solo consulta los repositorios cuyos resultados faltan o cuya última actualización correcta tiene más de 28 minutos. Las copias locales del mismo repositorio de GitHub comparten una consulta por ronda. Las consultas fallidas conservan el resultado anterior y esperan antes de reintentar; la actualización manual del panel puede reintentar de inmediato y avisa si falta `gh` o no has iniciado sesión.
 
 ## Corre en segundo plano sin molestar
 
@@ -83,7 +88,7 @@ Activa **Iniciar al iniciar sesión** y arranca sin ventana con tu sesión. Las 
 
 ## Configuración
 
-Directorios de escaneo, carpetas excluidas y comandos de apertura se editan en ⚙ Ajustes → Escaneo y comandos de apertura. Lo demás vive en `~/.repo-radar/config.json`, que rara vez necesitas abrir; lo puramente visual (vistas guardadas, tema, idioma, registro de actividad) vive en el almacenamiento del navegador. La lista completa de campos, los archivos de caché a su lado y las variables de entorno para una segunda instancia están en la [referencia de configuración](../configuration.md).
+Directorios de escaneo, carpetas excluidas y comandos de apertura se editan en ⚙ Ajustes → Escaneo y comandos de apertura. Lo demás vive en `~/.repo-radar/config.json`, que rara vez necesitas abrir; lo puramente visual (vistas guardadas, tema, idioma, registro de actividad, rango de fechas y autor del registro de trabajo) vive en el almacenamiento del navegador. La lista completa de campos, los archivos de caché a su lado y las variables de entorno para una segunda instancia están en la [referencia de configuración](../configuration.md).
 
 ## Limitaciones conocidas
 

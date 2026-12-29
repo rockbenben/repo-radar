@@ -8,7 +8,7 @@ import { createBackend, createRescanScheduler, createStructureRescan, INBOX_REFR
 import { DEFAULT_CONFIG, loadConfig, saveConfig } from "../src/config"
 import * as gitOps from "../src/git"
 import * as github from "../src/github"
-import { pendingRepoOps } from "../src/queue"
+import { drainRepoLocks, pendingRepoOps } from "../src/queue"
 import type { RepoStatus, WorklogExportStatus, WorklogResponse } from "../src/types"
 import { RepoWatcher } from "../src/watcher"
 import * as worklog from "../src/worklog"
@@ -70,6 +70,27 @@ async function waitForFirstScan(b: Backend): Promise<void> {
 }
 
 describe("createBackend", () => {
+  it("serves live worklog dates after restarting with a saved configuration and changed history", async () => {
+    const options = { ...opts(), port: 0 }
+    const repo = makeRepoWithDates(["2026-07-10T12:00:00", "2026-07-11T12:00:00"])
+    saveConfig(options.configFile, { ...DEFAULT_CONFIG, manualRepos: [repo], autoWatch: false, autoScanMinutes: 0 })
+    const read = async () => {
+      const backend = track(createBackend(options))
+      await backend.start()
+      await waitForFirstScan(backend)
+      const response = await fetch(`http://127.0.0.1:${backend.port}/api/worklog?since=2026-07-10&until=2026-07-11`)
+      expect(response.status).toBe(200)
+      const body = await response.json() as WorklogResponse
+      await backend.stop()
+      expect(body.failed).toEqual([])
+      return body.commits.map(c => c.subject)
+    }
+    expect(await read()).toEqual(["c1", "c0"])
+    expect(existsSync(join(dirname(options.configFile), "worklog-index.sqlite"))).toBe(true)
+    git(repo, "reset", "--hard", "HEAD~1")
+    expect(await read()).toEqual(["c0"])
+  })
+
   it("exports the worklog after scanning and on schedule, and applies destination and interval changes", async () => {
     const options = { ...opts(), port: 0 }
     const repo = makeRepoWithDates(["2026-07-01T12:00:00", "2026-07-02T12:00:00", "2026-07-31T12:00:00"])
@@ -265,6 +286,7 @@ describe("createBackend", () => {
     const getInbox = vi.spyOn(github, "getGithubInbox").mockResolvedValueOnce(null).mockResolvedValue(snapshot)
     vi.spyOn(github, "getGithubDescription").mockResolvedValue({ description: "" })
     vi.spyOn(github, "ghAvailable").mockResolvedValue(true)
+    vi.spyOn(github, "ghLoggedIn").mockResolvedValue(true)
     try {
       const b = track(createBackend(o))
       await b.start()
@@ -273,7 +295,9 @@ describe("createBackend", () => {
       expect((await fetch(`${base}/api/scan`, { method: "POST" })).status).toBe(200)
       expect(getInbox).toHaveBeenCalledTimes(1)
 
-      expect((await fetch(`${base}/api/github/refresh`, { method: "POST" })).status).toBe(200)
+      const manual = await fetch(`${base}/api/github/refresh`, { method: "POST" })
+      expect(manual.status).toBe(200)
+      expect(await manual.json()).toEqual({ ok: true })
       expect(getInbox).toHaveBeenCalledTimes(2)
       const copies = await (await fetch(`${base}/api/repos`)).json() as RepoStatus[]
       expect(copies.map((repo) => repo.githubInbox)).toEqual([
@@ -310,7 +334,9 @@ describe("createBackend", () => {
     }
     async function refreshRemotes() {
       vi.advanceTimersByTime(60_000)
-      await vi.waitFor(() => expect(pendingRepoOps()).toBe(0), { timeout: 10_000 })
+      // The timer schedules real Git children. Wait for this round to finish before inspecting its files.
+      expect(pendingRepoOps()).toBeGreaterThan(0)
+      expect(await drainRepoLocks(30_000)).toBe(true)
     }
     const send = (path: string, method: "PUT" | "PATCH", autoPull: boolean | null) =>
       fetch(`${base}${path}`, {
@@ -362,7 +388,7 @@ describe("createBackend", () => {
     await refreshRemotes()
     expect((await repos()).find((r) => r.path === first)).toMatchObject({ behind: 1, autoPull: true })
     expect(readFileSync(join(first, "local.env"), "utf8")).toBe("ignored local version")
-  })
+  }, 120_000) // Five fetch rounds against two real repositories on shared Windows runners.
 
   it("automatically skips a cached update when the remote branch has disappeared", async () => {
     const o = { ...opts(), port: 0 }

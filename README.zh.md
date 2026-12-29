@@ -1,16 +1,21 @@
-<p align="center">
-  <img src="docs/images/board-zh.jpg" width="900" alt="repo·radar 看板：顶栏一排告警灯，下面是待处理队列，再往下每个仓库一张卡片，显示分支、工作区状态和一键打开编辑器 / 终端 / 目录" />
-</p>
-
 # repo-radar
 
-> 一个本地面板，替你盯着所有 Git 仓库，告诉你其中哪些需要你出手。
-
-[English](README.md) · **简体中文** · [繁體中文](docs/i18n/README.zh-Hant.md) · [日本語](docs/i18n/README.ja.md) · [한국어](docs/i18n/README.ko.md) · [Español](docs/i18n/README.es.md) · [Français](docs/i18n/README.fr.md) · [Deutsch](docs/i18n/README.de.md) · [Português](docs/i18n/README.pt.md) · [Русский](docs/i18n/README.ru.md) · [Italiano](docs/i18n/README.it.md) · [العربية](docs/i18n/README.ar.md) · [हिन्दी](docs/i18n/README.hi.md) · [বাংলা](docs/i18n/README.bn.md) · [ไทย](docs/i18n/README.th.md) · [Türkçe](docs/i18n/README.tr.md) · [Tiếng Việt](docs/i18n/README.vi.md) · [Bahasa Indonesia](docs/i18n/README.id.md)
+一个本地面板，替你盯着所有 Git 仓库，告诉你其中哪些需要你出手。
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![365 开源计划 #027](https://img.shields.io/badge/365%20%E5%BC%80%E6%BA%90%E8%AE%A1%E5%88%92-%23027-1f6feb)](https://github.com/rockbenben/365opensource)
 
 [⬇ 下载 Windows · macOS · Linux 版](https://github.com/rockbenben/repo-radar/releases/latest)
+
+<details>
+<summary>🌐 其他语言</summary>
+
+[English](README.md) · **简体中文** · [繁體中文](docs/i18n/README.zh-Hant.md) · [日本語](docs/i18n/README.ja.md) · [한국어](docs/i18n/README.ko.md) · [Español](docs/i18n/README.es.md) · [Français](docs/i18n/README.fr.md) · [Deutsch](docs/i18n/README.de.md) · [Português](docs/i18n/README.pt.md) · [Русский](docs/i18n/README.ru.md) · [Italiano](docs/i18n/README.it.md) · [العربية](docs/i18n/README.ar.md) · [हिन्दी](docs/i18n/README.hi.md) · [বাংলা](docs/i18n/README.bn.md) · [ไทย](docs/i18n/README.th.md) · [Türkçe](docs/i18n/README.tr.md) · [Tiếng Việt](docs/i18n/README.vi.md) · [Bahasa Indonesia](docs/i18n/README.id.md)
+
+</details>
+
+<p align="center">
+  <img src="docs/images/board-zh.jpg" width="900" alt="repo·radar 看板：顶栏一排告警灯，下面是待处理队列，再往下每个仓库一张卡片，显示分支、工作区状态和一键打开编辑器 / 终端 / 目录" />
+</p>
 
 你的 Git 仓库多到光靠脑子已经记不过来。repo-radar 替你盯着全部，只把此刻需要你处理的那几个挑出来——其余的就别再挂心了。
 
@@ -29,7 +34,7 @@
 | --- | --- | --- | --- |
 | 安装 | `.exe` 安装器 | `.dmg` | `.AppImage` |
 | 关闭窗口 | 收进托盘 | 收进托盘 | 直接退出——用**开机自启**让它常驻 |
-| 改动监听 | 扫描目录下的仓库全覆盖 | 同左 | 覆盖前 200 个仓库（上限可在设置里调高或取消）|
+| 改动监听 | 扫描目录下的仓库全覆盖 | 同左 | 覆盖最多 200 个仓库——收藏优先，其次按最近活跃（上限可在设置里调高或取消）|
 
 **macOS 需要 13 (Ventura) 或更高版本**：Electron 44 起不再支持 macOS 12，本版内置 Electron 45。
 
@@ -55,11 +60,11 @@
 - **存成视图** —— 任意筛选 + 排序 + 分组，命名后反复用。
 - **批量操作** —— 对选中的仓库 fetch / pull / push，或在它们里面执行同一条 shell 命令。单个失败绝不拖住其余的。
 - **就地处理** —— 详情面板带实时 diff 提交、切换分支、丢弃改动、清理已合并分支，并按需拉取 GitHub PR 与 CI。
-- **新建与迁移** —— **＋新增** 直接建好仓库并纳入看板；清单导出 / 导入搬走的是仓库清单——路径、远程、分组、标签——换机器时用它重建看板。
+- **新建与迁移** —— **＋新增** 直接建好仓库并纳入看板；清单导出 / 导入搬走的是仓库清单——路径、远程、分组、标签——换机器时用它重建看板。导入时，已经在扫描目录下的仓库会算作「已跟踪」，不会再次添加。
 
 顶栏那排灯就是告警类型——无远程、游离 HEAD、未推送、未提交、落后远程、遗留 stash。用不上的可以在 ⚙ 设置里关掉。
 
-另有两个 tab：**统计**（一年的提交热力图、最活跃与最不活跃）和 **工作记录**（把某个日期范围复制成 Markdown 周报）。
+另有两个 tab：**统计**（一年的提交热力图、最活跃与最不活跃）和 **工作记录**（可按提交人筛选，把某个日期范围复制成 Markdown 周报；上次的日期范围与提交人会被记住，筛选后一条都不剩时会说明原因）。
 
 深色仪表舱主题，本地化为 18 种语言，深浅两套主题的文字对比度均按 WCAG AA 校准。
 
@@ -73,7 +78,7 @@
 
 全量扫描读取本地 Git 状态。可以单独设置「远程刷新间隔」，让有本地改动的仓库也能知道上游是否更新。开启「自动拉取」后，定时刷新还会快进符合条件的干净分支。每个仓库可以在详情里覆盖自动拉取设置。
 
-GitHub 列通过本机的 `gh` 查询 PR、issue 和 CI。后台每 30 分钟及重扫后检查缓存，只为缺少缓存或上次成功刷新已超过 28 分钟的仓库发起查询。同一轮里，同一 GitHub 仓库的本地副本共享一次查询。失败时保留上次结果并延后重试，面板里的手动刷新可立即查询。
+GitHub 列通过本机的 `gh` 查询 PR、issue 和 CI。后台每 30 分钟及重扫后检查缓存，只为缺少缓存或上次成功刷新已超过 28 分钟的仓库发起查询。同一轮里，同一 GitHub 仓库的本地副本共享一次查询。失败时保留上次结果并延后重试，面板里的手动刷新可立即查询；没装或没登录 `gh` 时会直接提示。
 
 ## 在后台安静运行
 
@@ -85,7 +90,7 @@ Windows 与 macOS 上关闭窗口只会把 repo-radar 收进托盘，重扫、�
 
 ## 配置
 
-扫描目录、排除目录和打开方式可以在 ⚙ 设置 → 扫描与打开方式 里改。其余设置都在 `~/.repo-radar/config.json`，你很少需要打开它；纯展示类的选择（保存的视图、主题、语言、活动日志）不在这里，存在浏览器的站点存储里。完整字段表、旁边的缓存文件、以及用来跑第二实例的环境变量，见[配置参考](docs/configuration.md)。
+扫描目录、排除目录和打开方式可以在 ⚙ 设置 → 扫描与打开方式 里改。其余设置都在 `~/.repo-radar/config.json`，你很少需要打开它；纯展示类的选择（保存的视图、主题、语言、活动日志、工作记录的日期范围与提交人）不在这里，存在浏览器的站点存储里。完整字段表、旁边的缓存文件、以及用来跑第二实例的环境变量，见[配置参考](docs/configuration.md)。
 
 ## 已知限制
 

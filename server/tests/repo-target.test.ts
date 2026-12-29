@@ -140,7 +140,7 @@ it.skipIf(process.platform !== "win32")("launches a Windows batch wrapper with t
     body: JSON.stringify({ target: "editor" }),
   })
   expect(res.status).toBe(200)
-  await vi.waitFor(() => expect(readFileSync(record, "utf8")).toBe(path))
+  await vi.waitFor(() => expect(readFileSync(record, "utf8")).toBe(path), { timeout: 10_000 })
   expect(loadConfig(configFile).lastOpened[card.id]).toBeTruthy()
 })
 

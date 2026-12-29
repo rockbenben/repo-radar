@@ -1,6 +1,7 @@
 import { Card, Checkbox, Dropdown, Popover } from "antd"
 import { type MouseEvent, memo, useEffect, useState } from "react"
 import { gt, useT } from "../i18n"
+import { errText } from "../lib/errText"
 import { healthMessage } from "../lib/healthText"
 import { isSideBranch, langColor, remoteWeb } from "../lib/meta"
 import { relativeTime } from "../lib/time"
@@ -264,8 +265,8 @@ export const RepoCard = memo(function RepoCard({
       {!compact && <div className="rr-c-spring" />}
       <div className="rr-c-last">
         {repo.error ? (
-          <span className="msg" title={repo.error} style={{ color: "var(--crit)" }}>
-            {repo.error}
+          <span className="msg" title={errText(t, repo.error)} style={{ color: "var(--crit)" }}>
+            {errText(t, repo.error)}
           </span>
         ) : repo.lastCommit ? (
           <>

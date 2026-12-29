@@ -1,16 +1,21 @@
-<p align="center">
-  <img src="../../docs/images/board-en.jpg" width="900" alt="repo·radar-Board: Warnlampen oben, darunter die Warteschlange „Braucht dich“ und je eine Karte pro Repo mit Branch, Arbeitsverzeichnis-Status und Editor / Terminal / Ordner per Klick" />
-</p>
-
 # repo-radar
 
-> Ein lokales Dashboard, das alle deine Git-Repos im Blick behält und dir zeigt, welche dich brauchen.
-
-[English](../../README.md) · [简体中文](../../README.zh.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · **Deutsch** · [Português](README.pt.md) · [Русский](README.ru.md) · [Italiano](README.it.md) · [العربية](README.ar.md) · [हिन्दी](README.hi.md) · [বাংলা](README.bn.md) · [ไทย](README.th.md) · [Türkçe](README.tr.md) · [Tiếng Việt](README.vi.md) · [Bahasa Indonesia](README.id.md)
+Ein lokales Dashboard, das alle deine Git-Repos im Blick behält und dir zeigt, welche dich brauchen.
 
 [![365 Open Source Plan #027](https://img.shields.io/badge/365%20Open%20Source%20Plan-%23027-1f6feb)](https://github.com/rockbenben/365opensource)
 
 [⬇ Für Windows · macOS · Linux herunterladen](https://github.com/rockbenben/repo-radar/releases/latest)
+
+<details>
+<summary>🌐 Weitere Sprachen</summary>
+
+[English](../../README.md) · [简体中文](../../README.zh.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · **Deutsch** · [Português](README.pt.md) · [Русский](README.ru.md) · [Italiano](README.it.md) · [العربية](README.ar.md) · [हिन्दी](README.hi.md) · [বাংলা](README.bn.md) · [ไทย](README.th.md) · [Türkçe](README.tr.md) · [Tiếng Việt](README.vi.md) · [Bahasa Indonesia](README.id.md)
+
+</details>
+
+<p align="center">
+  <img src="../../docs/images/board-en.jpg" width="900" alt="repo·radar-Board: Warnlampen oben, darunter die Warteschlange „Braucht dich“ und je eine Karte pro Repo mit Branch, Arbeitsverzeichnis-Status und Editor / Terminal / Ordner per Klick" />
+</p>
 
 Du hast mehr Git-Repos, als du von Hand im Kopf behalten kannst. repo-radar behält alle im Auge und zeigt dir die wenigen, die jetzt dich brauchen — der Rest darf dir aus dem Kopf gehen.
 
@@ -29,7 +34,7 @@ Was Handlung braucht, steigt als Warteschlange nach oben: ein Eintrag pro Repo, 
 | --- | --- | --- | --- |
 | Installation | `.exe`-Installer | `.dmg` | `.AppImage` |
 | Fenster schließen | geht in die Tray | geht in die Tray | beendet sich — nutze **Beim Anmelden starten**, damit es bleibt |
-| Änderungen beobachten | alle Repos unter einem Scan-Verzeichnis | dito | die ersten 200 Repos (Grenze in den Einstellungen anheben oder aufheben) |
+| Änderungen beobachten | alle Repos unter einem Scan-Verzeichnis | dito | bis zu 200 Repos — Favoriten zuerst, dann die zuletzt aktivsten (Grenze in den Einstellungen anheben oder aufheben) |
 
 **macOS 13 (Ventura) oder neuer** ist erforderlich: Electron 44 hat die Unterstützung für macOS 12 eingestellt, und dieser Build liefert Electron 45 mit.
 
@@ -55,17 +60,17 @@ Eine Karte pro Repo — Zustandsfarbe, Branch, Aufschlüsselung des Arbeitsverze
 - **Ansicht speichern** — jeder Filter + Sortierung + Gruppierung, benannt und wiederverwendbar.
 - **Im Stapel handeln** — fetch / pull / push über ausgewählte Repos oder ein Shell-Kommando in allen. Ein fehlschlagendes Repo stoppt die anderen nie.
 - **An Ort und Stelle arbeiten** — das Detailpanel committet mit Live-Diff, wechselt Branches, verwirft Änderungen, räumt gemergte Branches auf und holt GitHub-PRs & CI auf Abruf.
-- **Repos anlegen & umziehen** — **+ Neu** legt ein Repo an und setzt es direkt aufs Board; Manifest-Export / -Import nimmt die Repo-Liste mit — Pfade, Remotes, Gruppen, Tags — und richtet sie auf dem nächsten Rechner wieder ein.
+- **Repos anlegen & umziehen** — **+ Neu** legt ein Repo an und setzt es direkt aufs Board; Manifest-Export / -Import nimmt die Repo-Liste mit — Pfade, Remotes, Gruppen, Tags — und richtet sie auf dem nächsten Rechner wieder ein. Repos, die bereits unter einem Scan-Verzeichnis liegen, gelten beim Import als bereits verfolgt und werden nicht erneut hinzugefügt.
 
 Die Lampen oben sind die Warntypen — kein Remote, detached HEAD, nicht gepusht, nicht committet, hinter dem Remote, Stash übrig. Was dich nicht interessiert, schaltest du in ⚙ Einstellungen ab.
 
-Zwei weitere Tabs: **Statistik** (Commit-Heatmap über ein Jahr, aktivste und ruhigste Repos) und **Arbeitsjournal** (einen Zeitraum als Markdown-Wochenbericht kopieren).
+Zwei weitere Tabs: **Statistik** (Commit-Heatmap über ein Jahr, aktivste und ruhigste Repos) und **Arbeitsjournal** (nach Autor filtern und einen Zeitraum als Markdown-Wochenbericht kopieren; letzter Zeitraum und Autor werden gemerkt, und verbirgt der Autor-Filter alle Commits, wird das erklärt).
 
 Ein dunkles Instrumenten-Cockpit-Theme, in 18 Sprachen lokalisiert, Textkontrast in hellem wie dunklem Theme auf WCAG AA abgestimmt.
 
 ## Aktuell bleiben
 
-Standard ist ein Fallback-Rescan alle 30 Minuten plus der manuelle Rescan in der Toolbar. Ein Rescan liest nur den lokalen Git-Zustand — er fragt niemals einen Remote ab, um Änderungen zu entdecken.
+Standard ist ein Fallback-Rescan alle 30 Minuten plus der manuelle Rescan in der Toolbar. Das Board zeigt den lokalen Git-Zustand, sobald der Scan abgeschlossen ist.
 
 Der Auto-Scan per Dateiüberwachung ist **standardmäßig aus** und wird in den Einstellungen aktiviert. Auch er bleibt lokal, aber wenn mehrere Projekte gleichzeitig bauen, läuft der Benachrichtigungspuffer des Kernels ständig über — und ein Überlauf heißt: die Events sind weg, denen können wir nicht mehr trauen. Die einzig sichere Antwort ist ein weiterer Rescan, per exponentiellem Backoff auf höchstens einen pro 30 Minuten gedrosselt. Trotz allem ein zu hoher Dauerpreis für ein Werkzeug, mit dem man kurz nachsieht, was sich geändert hat. Eingeschaltet tauchen neue, gelöschte oder umbenannte Repos innerhalb von Sekunden auf.
 
@@ -73,7 +78,7 @@ Benenne ein Repo um oder verschiebe es, und Tags, Stern, Archivstatus und Notize
 
 Vollständige Scans lesen den lokalen Git-Zustand. Richte ein separates **Remote-Aktualisierungsintervall (Minuten)** ein, um Upstream-Informationen während der Arbeit aktuell zu halten. **Automatisches Pullen** kann saubere Branches nach einer geplanten Aktualisierung auch per Fast-Forward voranbringen. In den Repository-Details kannst du das automatische Pullen für das jeweilige Repository überschreiben.
 
-Bei GitHub-Repositories aktualisiert die GitHub-Spalte PRs, Issues und CI über die `gh`-CLI alle 12 Minuten sowie nach jedem Rescan.
+Die GitHub-Spalte liest PRs, Issues und CI über die lokale `gh`-CLI. Ein Hintergrundcheck läuft alle 30 Minuten und nach jedem Rescan und fragt nur Repositories ab, deren Ergebnisse fehlen oder deren letzte erfolgreiche Aktualisierung mehr als 28 Minuten zurückliegt. Lokale Kopien desselben GitHub-Repositories teilen sich eine Abfrage pro Runde. Fehlgeschlagene Abfragen behalten das vorherige Ergebnis und warten länger; die manuelle Aktualisierung im Panel kann sofort erneut versuchen und meldet, wenn `gh` fehlt oder nicht angemeldet ist.
 
 ## Läuft leise im Hintergrund
 
@@ -85,7 +90,7 @@ Schalte **Beim Anmelden starten** ein, und es startet ohne Fenster mit deiner Si
 
 ## Konfiguration
 
-Scan-Verzeichnisse, ausgeschlossene Ordner und die Öffnen-Befehle bearbeitest du unter ⚙ Einstellungen → Scan & Öffnen-Befehle. Der Rest liegt in `~/.repo-radar/config.json`, das du selten öffnen musst — reine Anzeigeeinstellungen (gespeicherte Ansichten, Theme, Sprache, Aktivitätsprotokoll) liegen dagegen im Browser-Speicher. Die vollständige Feldliste, die Cache-Dateien daneben und die Umgebungsvariablen für eine zweite Instanz stehen in der [Konfigurationsreferenz](../configuration.md).
+Scan-Verzeichnisse, ausgeschlossene Ordner und die Öffnen-Befehle bearbeitest du unter ⚙ Einstellungen → Scan & Öffnen-Befehle. Der Rest liegt in `~/.repo-radar/config.json`, das du selten öffnen musst — reine Anzeigeeinstellungen (gespeicherte Ansichten, Theme, Sprache, Aktivitätsprotokoll, Zeitraum und Autor des Arbeitsjournals) liegen dagegen im Browser-Speicher. Die vollständige Feldliste, die Cache-Dateien daneben und die Umgebungsvariablen für eine zweite Instanz stehen in der [Konfigurationsreferenz](../configuration.md).
 
 ## Bekannte Grenzen
 

@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest"
 import { buildManifest, importManifest, isManifest, type Manifest } from "../src/manifest"
 import type { RepoStatus } from "../src/types"
+import { dirname, join } from "node:path"
 import { cleanupFixtures, makeRepo } from "./fixtures"
 
 afterAll(cleanupFixtures)
@@ -50,6 +51,45 @@ describe("manifest", () => {
     const second = importManifest(manifest, manualRepos)
     expect(second.summary.added).toBe(0)
     expect(second.summary.alreadyTracked).toBe(1)
+  })
+
+  // 同机导入自己的清单：条目几乎都落在扫描根下，scan() 已经把它们纳入看板。
+  // 再记进 manualRepos 只会让「新增 N」虚高，且同一条路径被两处跟踪。
+  it("importManifest counts repos under a scan root as already tracked instead of adding them", () => {
+    const present = makeRepo()
+    const root = dirname(present)
+    const manifest: Manifest = {
+      version: 1,
+      exportedAt: "",
+      repos: [{ name: "present", path: present, remote: null, group: "", tags: [] }],
+    }
+    const { manualRepos, summary, added } = importManifest(manifest, [], [root])
+    expect(manualRepos).toEqual([])
+    expect(added).toEqual([])
+    expect(summary).toMatchObject({ added: 0, alreadyTracked: 1, missing: [] })
+  })
+
+  it("importManifest recognises a scan root written with another separator or a trailing separator", () => {
+    const present = makeRepo()
+    const root = `${dirname(present).replace(/\\/g, "/")}/`
+    const manifest: Manifest = {
+      version: 1,
+      exportedAt: "",
+      repos: [{ name: "present", path: present, remote: null, group: "", tags: [] }],
+    }
+    expect(importManifest(manifest, [], [root]).summary.alreadyTracked).toBe(1)
+  })
+
+  it("importManifest still adds a repo outside every scan root to manualRepos", () => {
+    const present = makeRepo()
+    const manifest: Manifest = {
+      version: 1,
+      exportedAt: "",
+      repos: [{ name: "present", path: present, remote: null, group: "", tags: [] }],
+    }
+    const { manualRepos, summary } = importManifest(manifest, [], [join(dirname(present), "not-a-root")])
+    expect(summary).toMatchObject({ added: 1, alreadyTracked: 0 })
+    expect(manualRepos).toEqual([present])
   })
 })
 

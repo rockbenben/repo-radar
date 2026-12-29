@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises"
 import { afterAll, describe, expect, it } from "vitest"
 import { getRepoStatus } from "../src/git"
 import { drainRepoLocks } from "../src/queue"
@@ -126,20 +127,34 @@ describe("startExec 的收尾", () => {
   it("某个仓库的 refreshOne 抛出时，finished 仍然是最后一个事件（不抢在其余仓库前面收摊）", async () => {
     const [fast, slow] = await Promise.all([getRepoStatus(makeRepo()), getRepoStatus(makeRepo())])
     const events: BatchProgress[] = []
+    let signalFailure!: () => void
+    const fastRefresh = new Promise<void>((resolve) => { signalFailure = resolve })
+    let finish!: () => void
+    const done = new Promise<void>((resolve) => { finish = resolve })
+    let slowUpdated = false
     const deps: BatchDeps = {
       getRepo: (id) => (id === fast.id ? fast : slow),
       refreshOne: async (id) => {
-        if (id === fast.id) throw new Error("config.json 读不出来") // 先跑完的那个：刷新抛错
-        await new Promise((r) => setTimeout(r, 150)) // 另一个还在刷新，批量远没结束
+        if (id === fast.id) {
+          signalFailure()
+          throw new Error("config.json 读不出来")
+        }
+        await fastRefresh
+        await setImmediate() // 让失败分支的 Promise 回调先完成
         return slow
       },
       broadcast: (type, payload) => {
-        if (type === "batch:progress") events.push(payload as BatchProgress)
+        if (type === "repo:updated") slowUpdated = true
+        if (type !== "batch:progress") return
+        const p = payload as BatchProgress
+        events.push(p)
+        if (p.finished) finish()
       },
     }
 
     startExec("git --version", [fast.id, slow.id], deps, false)
-    await new Promise((r) => setTimeout(r, 800)) // 等所有 worker 都真的跑完
+    await done
+    expect(slowUpdated).toBe(true)
 
     const finishedAt = events.findIndex((e) => e.finished)
     expect(finishedAt).toBe(events.length - 1) // 提前收摊的话，后面还跟着那个慢仓库的进度事件

@@ -1,16 +1,21 @@
-<p align="center">
-  <img src="docs/images/board-en.jpg" width="900" alt="repo·radar board: alert lamps across the top, a Needs action queue, and one card per repo with branch, working-tree state and one-click editor / terminal / folder" />
-</p>
-
 # repo-radar
 
-> A local dashboard that watches all your Git repos and shows you which ones need you.
-
-**English** · [简体中文](README.zh.md) · [繁體中文](docs/i18n/README.zh-Hant.md) · [日本語](docs/i18n/README.ja.md) · [한국어](docs/i18n/README.ko.md) · [Español](docs/i18n/README.es.md) · [Français](docs/i18n/README.fr.md) · [Deutsch](docs/i18n/README.de.md) · [Português](docs/i18n/README.pt.md) · [Русский](docs/i18n/README.ru.md) · [Italiano](docs/i18n/README.it.md) · [العربية](docs/i18n/README.ar.md) · [हिन्दी](docs/i18n/README.hi.md) · [বাংলা](docs/i18n/README.bn.md) · [ไทย](docs/i18n/README.th.md) · [Türkçe](docs/i18n/README.tr.md) · [Tiếng Việt](docs/i18n/README.vi.md) · [Bahasa Indonesia](docs/i18n/README.id.md)
+A local dashboard that watches all your Git repos and shows you which ones need you.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![365 Open Source Plan #027](https://img.shields.io/badge/365%20Open%20Source%20Plan-%23027-1f6feb)](https://github.com/rockbenben/365opensource)
 
 [⬇ Download for Windows · macOS · Linux](https://github.com/rockbenben/repo-radar/releases/latest)
+
+<details>
+<summary>🌐 Languages</summary>
+
+**English** · [简体中文](README.zh.md) · [繁體中文](docs/i18n/README.zh-Hant.md) · [日本語](docs/i18n/README.ja.md) · [한국어](docs/i18n/README.ko.md) · [Español](docs/i18n/README.es.md) · [Français](docs/i18n/README.fr.md) · [Deutsch](docs/i18n/README.de.md) · [Português](docs/i18n/README.pt.md) · [Русский](docs/i18n/README.ru.md) · [Italiano](docs/i18n/README.it.md) · [العربية](docs/i18n/README.ar.md) · [हिन्दी](docs/i18n/README.hi.md) · [বাংলা](docs/i18n/README.bn.md) · [ไทย](docs/i18n/README.th.md) · [Türkçe](docs/i18n/README.tr.md) · [Tiếng Việt](docs/i18n/README.vi.md) · [Bahasa Indonesia](docs/i18n/README.id.md)
+
+</details>
+
+<p align="center">
+  <img src="docs/images/board-en.jpg" width="900" alt="repo·radar board: alert lamps across the top, a Needs action queue, and one card per repo with branch, working-tree state and one-click editor / terminal / folder" />
+</p>
 
 You have more Git repos than you can keep track of by hand. repo-radar watches all of them and shows you the few that need you now — so the rest stay off your mind.
 
@@ -29,7 +34,7 @@ Whatever needs action rises to the top as a queue, one item per repo, ranked by 
 | --- | --- | --- | --- |
 | Install | `.exe` installer | `.dmg` | `.AppImage` |
 | Closing the window | drops to tray | drops to tray | quits — use **Launch at login** to keep it resident |
-| Watching for changes | covers every repo under a scan directory | same | covers the first 200 repos (raise or lift the cap in settings) |
+| Watching for changes | covers every repo under a scan directory | same | covers up to 200 repos — favorites first, then most recently active (raise or lift the cap in settings) |
 
 **macOS 13 (Ventura) or newer** is required: Electron 44 dropped macOS 12, and this build ships Electron 45.
 
@@ -55,11 +60,11 @@ One card per repo — health color, branch, working-tree breakdown, ahead/behind
 - **Save a view** — any filter + sort + grouping, named and reusable.
 - **Act in batches** — fetch / pull / push across selected repos, or run one shell command in all of them. One repo failing never stops the rest.
 - **Work in place** — the detail panel commits with a live diff, switches branches, discards changes, prunes merged branches, and pulls GitHub PR & CI on demand.
-- **Start & move repos** — **+ New** creates a repo and puts it straight on the board; manifest export / import moves your repo list — paths, remotes, groups, tags — to another machine.
+- **Start & move repos** — **+ New** creates a repo and puts it straight on the board; manifest export / import moves your repo list — paths, remotes, groups, tags — to another machine. Repos already under a scan directory are counted as already tracked on import rather than added again.
 
 The lamps along the top are the alert types — no remote, detached HEAD, unpushed, uncommitted, behind, stashed. Switch off the ones you don't care about in ⚙ Settings.
 
-Two more tabs: **Stats** (year-long commit heatmap, most and least active) and **Worklog** (copy a date range as a Markdown weekly report).
+Two more tabs: **Stats** (year-long commit heatmap, most and least active) and **Worklog** (filter commits by author and copy a date range as a Markdown weekly report; your last range and author are remembered, and an author filter that hides every commit says so).
 
 A dark instrument-cockpit theme, localized into 18 languages, with text contrast tuned to WCAG AA in both light and dark.
 
@@ -73,7 +78,7 @@ Rename or move a repo and it keeps its tags, star, archive state and notes. repo
 
 Full scans read local Git state. Set a separate **Remote refresh interval (minutes)** to keep upstream information current while you work. **Auto-pull** can also fast-forward clean branches after a scheduled refresh. Repository details let you override auto-pull for that repository.
 
-The GitHub column uses the local `gh` CLI to query PRs, issues and CI. A background check runs every 30 minutes and after a rescan. It queries repositories with missing results or results last refreshed more than 28 minutes ago. Local copies of the same GitHub repository share a query each round. Failed queries keep the previous result and back off. The panel's manual refresh can retry immediately.
+The GitHub column uses the local `gh` CLI to query PRs, issues and CI. A background check runs every 30 minutes and after a rescan. It queries repositories with missing results or results last refreshed more than 28 minutes ago. Local copies of the same GitHub repository share a query each round. Failed queries keep the previous result and back off. The panel's manual refresh can retry immediately and reports when `gh` is missing or not logged in.
 
 ## Runs quietly in the background
 
@@ -85,7 +90,7 @@ Turn on **Launch at login** and it starts headless with your session. Optional d
 
 ## Configuration
 
-Scan directories, excluded folders and the open commands are editable in ⚙ Settings → Scanning & open commands. The rest of your settings live in `~/.repo-radar/config.json`, which you rarely need to open — pure display choices (saved views, theme, language, the activity log) live in browser storage instead. The [configuration reference](docs/configuration.md) has the full field list, the cache files beside it, and the environment variables for running a second instance.
+Scan directories, excluded folders and the open commands are editable in ⚙ Settings → Scanning & open commands. The rest of your settings live in `~/.repo-radar/config.json`, which you rarely need to open — pure display choices (saved views, theme, language, the activity log, the Worklog date range and author filter) live in browser storage instead. The [configuration reference](docs/configuration.md) has the full field list, the cache files beside it, and the environment variables for running a second instance.
 
 ## Known limits
 

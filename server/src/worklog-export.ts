@@ -7,6 +7,7 @@ import { JsonStore } from "./json-store"
 import { localDay } from "./local-date"
 import type { RepoStatus, WorklogExportStatus, WorklogResponse } from "./types"
 import { queryWorklog } from "./worklog"
+import type { WorklogIndex } from "./worklog-index"
 
 const FORMAT = "repo-radar-worklog"
 const SCHEMA_VERSION = 1
@@ -167,11 +168,12 @@ export async function exportWorklog(
   repos: RepoStatus[],
   isCurrent: () => boolean,
   reportFailure: (message: string) => void,
+  index?: WorklogIndex,
 ): Promise<void> {
   const now = new Date()
   const firstDay = new Date(now)
   firstDay.setDate(firstDay.getDate() - (WINDOW_DAYS - 1))
-  const recent = await queryWorklog(repos, localDay(firstDay), localDay(now))
+  const recent = await queryWorklog(repos, localDay(firstDay), localDay(now), index)
   if (!isCurrent()) return
   writeWorklog(file, recent)
 
@@ -182,6 +184,6 @@ export async function exportWorklog(
   await archiveWorklog(root, days.filter((day) => day >= recent.since), recent, isCurrent, reportFailure)
   const older = days.filter((day) => day < recent.since)
   if (older.length === 0 || !isCurrent()) return
-  const history = await queryWorklog(repos, older[0], older[older.length - 1])
+  const history = await queryWorklog(repos, older[0], older[older.length - 1], index)
   await archiveWorklog(root, older, history, isCurrent, reportFailure)
 }

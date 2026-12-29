@@ -10,6 +10,7 @@ import type { RepoCache } from "./repo-cache"
 import { type IdentityLedger, normalizePath } from "./repo-identity"
 import { scan } from "./scanner"
 import type { GithubInbox, RepoStatus } from "./types"
+import { pathKey } from "./watch-filter"
 import { readWorktreeMarker, worktreeMarkers } from "./worktree-marker"
 
 const CONCURRENCY = 8
@@ -37,7 +38,9 @@ export interface RefreshOptions {
 }
 
 /**
- * 「这条路径没了」写给用户看的那句话。**必须按仓库来源分文案**。
+ * 「这条路径没了」的错误码（`manualReposGone:<路径>` / `scanRootPathGone:<路径>`）。
+ * 服务端只说明出了什么事，具体文案由界面按当前语言渲染（映射见 web/src/lib/errText.ts）。
+ * **必须按仓库来源分码**。
  *
  * 这个守卫最初只为 manualRepos 而写（scan() 不覆盖根目录之外的路径，认领没有「新出现的
  * 路径」可配对，救不回来，只能让用户自己去改配置），但**同一个守卫也会对扫描根下的仓库
@@ -52,12 +55,11 @@ export interface RefreshOptions {
  * 归一化后比较而不是裸 `includes`：Windows/macOS 上大小写与分隔符风格随手一改就对不上，
  * 比不上就退到「扫描根」文案，那对真正的 manualRepo 又成了另一句无法执行的指示。
  */
-export function pathGoneMessage(path: string, cfg: Config): string {
+export function pathGoneError(path: string, cfg: Config): string {
   const key = normalizePath(path)
   const manual = cfg.manualRepos.some((m) => normalizePath(m) === key)
-  return manual
-    ? `repo path no longer exists: ${path} — 手动添加的仓库；若是改名或移动，请在配置文件的 manualRepos 中更新这条路径`
-    : `repo path no longer exists: ${path} — 扫描根下的仓库；可能已被删除或改名，也可能是所在磁盘/网络盘暂时不可用。下一轮全量扫描会自动更正这张卡片`
+  // 码后面跟路径作细节：errText 按第一个冒号切码，路径里剩余的冒号（盘符）原样保留
+  return `${manual ? "manualReposGone" : "scanRootPathGone"}:${path}`
 }
 
 export function deriveGroup(repoPath: string, roots: string[]): string {
@@ -112,7 +114,7 @@ export class RepoStore {
   private async refreshRepo(path: string, id: string, cfg: Config, skipCache = false, existing?: RepoStatus): Promise<RepoStatus> {
     // 路径整个不在了。existsSync 是同步 stat，比起接下来必然要 spawn 的 git 进程可忽略不计，
     // 不会在正常路径（存在）上引入额外开销。绝不能让卡片静默消失——用户会以为自己删过它。
-    if (!existsSync(path)) throw new Error(pathGoneMessage(path, cfg))
+    if (!existsSync(path)) throw new Error(pathGoneError(path, cfg))
     const marker = readWorktreeMarker(path)
     const previousMarker = existing && worktreeMarkers.get(existing)
     if (previousMarker !== undefined && marker !== previousMarker) {
@@ -141,7 +143,23 @@ export class RepoStore {
   private async doRefreshAll(onProgress?: (scanned: number, total: number) => void): Promise<RepoStatus[]> {
     this.freshened.clear() // 上一轮若中途抛错可能有残留，本轮只认本轮的
     const cfg = this.getConfig()
-    const paths = [...new Set([...scan(cfg.roots, cfg.excludes), ...cfg.manualRepos])]
+    // 扫描结果与 manualRepos 可能以**不同拼写**指向同一目录（尾分隔符、分隔符风格、
+    // Windows 大小写），精确字符串的 Set 去重挡不住它们。放进去的后果不只是多跑一遍 git：
+    // repoId/normalizePath 都按字符串算，两条拼写会铸出两个 id、变成看板上两张卡，
+    // 而 watcher 的归属映射用 pathKey 归一化——两张卡共用同一个键，只有最后写入的那张
+    // 收得到文件事件，另一张静默停在过期状态；用户对其中一张打的标签/收藏/归档也挂在
+    // 一个与环境脱节的 id 上，删掉那条 manualRepos 之后即消失。
+    // 用与监听器同一个键归一化去重（resolve + Windows 折大小写），保留先出现的拼写：
+    // 扫描结果是由 root 推导出的规范形式，而 repoId 的铸造输入必须保持原样，
+    // 不能顺手改写路径——那会让已存在的仓库换 id、丢掉标签。
+    const paths: string[] = []
+    const seenPaths = new Set<string>()
+    for (const p of [...scan(cfg.roots, cfg.excludes), ...cfg.manualRepos]) {
+      const key = pathKey(p)
+      if (seenPaths.has(key)) continue
+      seenPaths.add(key)
+      paths.push(p)
+    }
     // 先报一次 0/总数：解析 id 这一步在现有用户首次升级时要为每个仓库算一次根提交
     // （见 IdentityLedger.resolve 的播种段），已经限并发到 8，但仍在真正开扫之前。
     // 不先报的话，界面上是一条连总数都没有的空进度条，看起来就是卡死

@@ -47,7 +47,7 @@ const JSON_HEADERS = { "content-type": "application/json" }
 // 是否已配置过扫描来源。挂载时和保存扫描目录后都要算一次，抽出来避免两处判断口径跑偏
 const configHasRoots = (c: { roots?: unknown[]; manualRepos?: unknown[] }) =>
   (c.roots?.length ?? 0) > 0 || (c.manualRepos?.length ?? 0) > 0
-const REPO_URL = "https://github.com/rockbenben/repo-radar" // 顶栏 GitHub 链接（与 package.json repository 一致）
+const REPO_URL = "https://github.com/rockbenben/repo-radar"
 
 // 本应用 Windows 优先，快捷键按钮不该对着一枚 Mac 键帽发呆（A-T1）：非 Mac 显示 Ctrl。
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent)
@@ -156,6 +156,8 @@ export default function App({
   const [execCmd, setExecCmd] = useState("")
   const [execResultOpen, setExecResultOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [addMenuOpen, setAddMenuOpen] = useState(false)
+  const addMenuTrigger = useRef<HTMLButtonElement>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general")
   // antd 隐藏弹窗时会缓存子组件。每次打开都让扫描编辑器从已保存配置开始。
@@ -202,6 +204,9 @@ export default function App({
   const [worklogExport, setWorklogExport] = useState<{ minutes: number | null; path: string }>({ minutes: 0, path: "" })
   const [invalidWorklogPath, setInvalidWorklogPath] = useState(false)
   const [savedWorklogPath, setSavedWorklogPath] = useState("")
+  // 已保存的自动导出间隔（分钟，0=关）：面板据此判断「从没导出过且自动导出关着」的空态。
+  // 单独记一份而不是读输入框的草稿值——用户改了间隔还没保存时，状态区不该提前变形
+  const [savedWorklogMinutes, setSavedWorklogMinutes] = useState(0)
   const [savingWorklogExport, setSavingWorklogExport] = useState(false)
   const [autoPull, setAutoPull] = useState(false)
   const [watchLimit, setWatchLimit] = useState(200) // 同时监听的仓库数上限（0=无上限；默认 200）
@@ -422,10 +427,11 @@ export default function App({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault()
-        setPaletteOpen((v) => !v)
-      }
+      if (e.defaultPrevented || e.isComposing || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "k") return
+      const dialog = e.target instanceof Element && e.target.closest('[aria-modal="true"]')
+      if (dialog && !dialog.querySelector(".rr-palette-container")) return
+      e.preventDefault()
+      if (!e.repeat) setPaletteOpen((v) => !v)
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
@@ -533,7 +539,9 @@ export default function App({
       // 端点回传更新后的仓库（含新的 lastOpened），合并以便「最近打开」排序即时生效
       if (!res.ok) {
         const error = (await res.json().catch(() => null)) as { error?: string } | null
-        throw new Error(error?.error ?? `HTTP ${res.status}`)
+        // 服务端回的是错误码（openFailed:<程序名>），按当前语言翻译；spawn 的英文原文只留服务端日志
+        message.error(errText(tRef.current, error?.error) || `HTTP ${res.status}`)
+        return
       }
       const updated = (await res.json()) as RepoStatus | { ok: true }
       if ("id" in updated) setRepos((rs) => mergeRepo(rs, updated))
@@ -779,7 +787,9 @@ export default function App({
         setAutoFetchMinutes(fetchMinutes)
         setFetchMinutesInput(fetchMinutes)
         const exportPath = typeof c.worklogExportPath === "string" ? c.worklogExportPath : ""
-        setWorklogExport({ minutes: typeof c.worklogExportMinutes === "number" ? c.worklogExportMinutes : 0, path: exportPath })
+        const exportMinutes = typeof c.worklogExportMinutes === "number" ? c.worklogExportMinutes : 0
+        setWorklogExport({ minutes: exportMinutes, path: exportPath })
+        setSavedWorklogMinutes(exportMinutes)
         setSavedWorklogPath(exportPath)
         setAutoPull(c.autoPull === true)
         setNotifications(!!c.notifications)
@@ -997,6 +1007,7 @@ export default function App({
       }
       const saved = await response.json()
       setWorklogExport({ minutes: saved.worklogExportMinutes, path: saved.worklogExportPath })
+      setSavedWorklogMinutes(saved.worklogExportMinutes)
       setSavedWorklogPath(saved.worklogExportPath)
       setInvalidWorklogPath(false)
       message.success(t("settings.worklogExportSaved"))
@@ -1230,12 +1241,15 @@ export default function App({
 
   return (
     <>
-      <header className="rr-shell-header" ref={headerRef}>
+      <div className="rr-window-chrome">
         <div className="rr-window-bar">{brand}</div>
+      </div>
+      <header className="rr-shell-header" ref={headerRef}>
         <div className="rr-bar">
           {brand}
           <Segmented<typeof view>
             className="rr-nav"
+            aria-label="repo-radar"
             value={view}
             onChange={(next) => {
               setView(next)
@@ -1267,6 +1281,10 @@ export default function App({
               {scanning ? (scanProgress ? t("bar.scanProgress", { done: scanProgress.scanned, total: scanProgress.total }) : t("bar.scanning")) : t("bar.rescan")}
             </Button>
             <Dropdown
+              trigger={["click"]}
+              autoFocus
+              open={addMenuOpen}
+              onOpenChange={setAddMenuOpen}
               menu={{
                 items: [
                   { key: "scan", label: t("empty.welcomeCta") },
@@ -1277,7 +1295,10 @@ export default function App({
                   { key: "export", label: t("add.export") },
                   { key: "import", label: t("add.import") },
                 ],
-                onClick: ({ key }) => {
+                onClick: ({ key, domEvent }) => {
+                  // 菜单用 Enter 选中后，阻止同一次按键再次激活刚恢复焦点的按钮。
+                  domEvent.preventDefault()
+                  addMenuTrigger.current?.focus()
                   if (key === "scan") openScanSettings()
                   else if (key === "new") openNewProject()
                   else if (key === "clone") openClone()
@@ -1286,8 +1307,8 @@ export default function App({
                 },
               }}
             >
-              <Button type="primary">
-                {t("bar.add")} ▾
+              <Button ref={addMenuTrigger} type="primary" aria-haspopup="menu" aria-expanded={addMenuOpen}>
+                {t("bar.add")} <span aria-hidden="true">▾</span>
               </Button>
             </Dropdown>
             <input
@@ -1300,6 +1321,7 @@ export default function App({
             <Button
               className="rr-gear"
               aria-label={t("settings.title")}
+              aria-haspopup="dialog"
               /* 高亮只标「用户自己额外开的后台行为」。文件监听改成默认关闭之后它也算一个——
                  而且是这一组里最贵的那个（常驻句柄 + 溢出补票的全量重扫）。此前它默认开着，
                  算进来会让齿轮永远亮着、信号归零，所以那时刻意排除在外 */
@@ -1319,6 +1341,7 @@ export default function App({
           open={settingsOpen}
           onCancel={() => setSettingsOpen(false)}
           title={t("settings.title")}
+          closable={{ "aria-label": t("common.close") }}
           width={740}
           centered
           classNames={{
@@ -1341,13 +1364,14 @@ export default function App({
                   <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z" />
                 </svg>
                 <span>GitHub</span>
-                <span className="ext">↗</span>
+                <span className="ext" aria-hidden="true">↗</span>
               </a>
             </div>
           }
         >
           <div className="rr-settings-body">
             <Segmented
+              aria-label={t("settings.title")}
               value={settingsTab}
               onChange={(v) => setSettingsTab(v as SettingsTab)}
               options={SETTINGS_TABS.map(({ key, labelKey }) => ({ label: t(labelKey), value: key }))}
@@ -1360,6 +1384,7 @@ export default function App({
                 <span className="lb">{t("settings.language")}</span>
                 <Select
                   size="small"
+                  aria-label={t("settings.language")}
                   value={lang}
                   style={{ width: 138 }}
                   onChange={(v) => setLang(v)}
@@ -1452,6 +1477,7 @@ export default function App({
                   </span>
                   <Select
                     size="small"
+                    aria-label={t("settings.watchLimit")}
                     value={watchLimit}
                     style={{ width: 96 }}
                     onChange={changeWatchLimit}
@@ -1477,6 +1503,7 @@ export default function App({
                 </span>
                 <Select
                   size="small"
+                  aria-label={t("settings.scanEvery")}
                   value={autoScanMin}
                   style={{ width: 96 }}
                   onChange={changeAutoScan}
@@ -1550,6 +1577,7 @@ export default function App({
               {settingsOpen && configLoaded && (
                 <WorklogExportStatusPanel
                   key={savedWorklogPath}
+                  interval={savedWorklogMinutes}
                   disabled={savingWorklogExport || worklogExport.path.trim() !== savedWorklogPath}
                 />
               )}
@@ -1675,7 +1703,7 @@ export default function App({
           )}
           {batch.finished && (
             <Button size="small" type="text" onClick={() => setBatch(null)}>
-              {t("batch.close")}
+              {t("common.close")}
             </Button>
           )}
         </div>
@@ -1811,7 +1839,7 @@ export default function App({
                   className="rr-search"
                   aria-label={t("bar.search")}
                 />
-                <Button size="small" type="text" className="rr-kbd" onClick={() => setPaletteOpen(true)} aria-label={t("bar.paletteTip")} title={t("bar.paletteTip")}>
+                <Button size="small" type="text" className="rr-kbd" onClick={() => setPaletteOpen(true)} aria-label={t("bar.paletteTip")} aria-haspopup="dialog" title={t("bar.paletteTip")}>
                   {KBD_MOD} K
                 </Button>
               </div>
@@ -2120,7 +2148,7 @@ export default function App({
               placeholder="028-my-thing"
             />
           </label>
-          <span className="mono" style={{ fontSize: 11, color: "var(--dim2)" }}>
+          <span className="mono" style={{ fontSize: 11, color: "var(--dim)" }}>
             {t("new.hint")}
           </span>
         </div>
@@ -2150,7 +2178,7 @@ export default function App({
             {t("clone.parentLabel")}
             <Input id="rr-clone-parent" value={cloneParent} onChange={(e) => setCloneParent(e.target.value)} placeholder="D:\\...\\Projects" />
           </label>
-          <span className="mono" style={{ fontSize: 11, color: "var(--dim2)" }}>
+          <span className="mono" style={{ fontSize: 11, color: "var(--dim)" }}>
             {t("clone.hint")}
           </span>
         </div>
@@ -2174,12 +2202,13 @@ export default function App({
       >
         <div style={{ marginTop: 12 }}>
           <Input
+            aria-label={t("saveview.title")}
             value={newViewName}
             onChange={(e) => setNewViewName(e.target.value)}
             placeholder={t("saveview.placeholder")}
             autoFocus
           />
-          <div className="mono" style={{ fontSize: 11, color: "var(--dim2)", marginTop: 8 }}>
+          <div className="mono" style={{ fontSize: 11, color: "var(--dim)", marginTop: 8 }}>
             {t("saveview.hint")}
           </div>
           {viewName && (

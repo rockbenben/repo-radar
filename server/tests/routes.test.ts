@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { basename, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { afterAll, describe, expect, it, vi } from "vitest"
 import { DEFAULT_CONFIG, loadConfig, saveConfig, type Config } from "../src/config"
 import { DEFAULT_PORT } from "../src/port"
@@ -397,6 +397,23 @@ describe("api", () => {
     t.cleanup()
   })
 
+  // 同机导入：清单里的路径已落在某个扫描根下 → 已由 scan() 跟踪，不再写进 manualRepos
+  it("POST /api/manifest/import counts repos under a scan root as already tracked", async () => {
+    const t = setup()
+    const cfg = loadConfig(t.configFile)
+    saveConfig(t.configFile, { ...cfg, roots: [dirname(t.repo)], manualRepos: [] })
+    const manifest = { version: 1, exportedAt: "", repos: [{ name: "x", path: t.repo, remote: null, group: "", tags: [] }] }
+    const res = await t.app.request("/api/manifest/import", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ manifest }),
+    })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ added: 0, alreadyTracked: 1 })
+    expect(loadConfig(t.configFile).manualRepos).toEqual([])
+    t.cleanup()
+  })
+
   // 落盘成功后 applyWatch 才抛错（chokidar EMFILE 等）不能整个 500：配置确实存上了，
   // 500 会让客户端以为没存上而重试/回滚 UI。以磁盘为准返回 200，错误进日志
   it("PUT /api/config 在 applyConfig 抛错时仍返回已保存的配置", async () => {
@@ -591,6 +608,40 @@ describe("api", () => {
     expect(res.status).toBe(400)
     expect(t.opened).toEqual([]) // 没有 spawn
     expect(loadConfig(t.configFile).lastOpened[id]).toBeUndefined() // 也没有「刚刚打开」
+    t.cleanup()
+  })
+
+  // 打开失败：服务端只回错误码（openFailed:<程序名>），spawn 的英文原文（含绝对路径）留日志；
+  // 界面按当前语言翻成「去设置里改打开命令」
+  it("POST /api/repos/:id/open 失败时回错误码而不是原始 spawn 报文", async () => {
+    const t = setup()
+    await t.store.refreshAll()
+    const id = t.store.list()[0].id
+    const app = createApi(t.store, t.configFile, {
+      openFn: () => {
+        throw Object.assign(new Error("spawn code ENOENT"), { path: "code", code: "ENOENT" })
+      },
+    })
+    const res = await app.request(`/api/repos/${id}/open`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ target: "editor" }),
+    })
+    expect(res.status).toBe(502)
+    expect(((await res.json()) as { error: string }).error).toBe("openFailed:code")
+    expect(loadConfig(t.configFile).lastOpened[id]).toBeUndefined() // 失败不写「刚刚打开」
+    t.cleanup()
+  })
+
+  // 手动刷新 GitHub 的结果原样回给界面（ok/reason：ghMissing / ghNotLoggedIn / noRepos）
+  it("POST /api/github/refresh forwards the refresh result", async () => {
+    const t = setup()
+    const app = createApi(t.store, t.configFile, { refreshInbox: async () => ({ ok: false, reason: "ghNotLoggedIn" }) })
+    const res = await app.request("/api/github/refresh", { method: "POST" })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: false, reason: "ghNotLoggedIn" })
+    // 没有注入钩子的部署（纯服务器模式）：端点照旧可用
+    expect(await (await t.app.request("/api/github/refresh", { method: "POST" })).json()).toEqual({ ok: true })
     t.cleanup()
   })
 
@@ -835,8 +886,12 @@ describe("api", () => {
   it("GET /api/worklog returns commits in range and validates the range", async () => {
     const t = setup()
     await t.store.refreshAll()
-    const bad = await t.app.request("/api/worklog?since=2026-13-01&until=2026-07-15")
-    expect(bad.status).toBe(400) // 非法日期
+    for (const day of ["2026-13-01", "2026-02-29", "2024-02-30", "2026-04-31"]) {
+      const bad = await t.app.request(`/api/worklog?since=${day}&until=${day}`)
+      expect(bad.status).toBe(400)
+    }
+    const leap = await t.app.request("/api/worklog?since=2024-02-29&until=2024-02-29")
+    expect(leap.status).toBe(200)
     const reversed = await t.app.request("/api/worklog?since=2026-07-15&until=2026-07-10")
     expect(reversed.status).toBe(400) // since > until
     const d = new Date()

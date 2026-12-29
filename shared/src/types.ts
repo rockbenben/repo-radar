@@ -91,7 +91,7 @@ export interface RepoStatus {
   lastActivity: string | null
   health: HealthIssue[]
   githubInbox: GithubInbox | null // 跨仓库「等我的」：PR/issue/CI（后台补全，无 GitHub 远程或未拉到为 null）
-  error: string | null // git 命令失败时的摘要，正常为 null
+  error: string | null // git 命令失败时的摘要或可本地化的错误码（如 manualReposGone:<路径>），正常为 null
   scannedAt: string // ISO 8601
   // 疑似旧身份（搬移提示，见 repo-identity.ts 的 suspect）：这条卡片是新铸的 id，但账本里
   // 恰有一条已失联、origin URL 相同的老条目——标签可能还挂在那边。null/undefined = 没有线索。
@@ -168,7 +168,7 @@ export interface RepoStashes {
 
 export interface GithubStatus {
   ok: boolean
-  error: string | null
+  error: string | null // 错误码（ghMissing / ghNotLoggedIn / ghQueryFailed），由 web/src/lib/errText.ts 本地化
   prs: { number: number; title: string; url: string; isDraft: boolean }[]
   prsTruncated: boolean // prs 被服务端上限截断：计数要显示成「N+」，否则与「恰好 N 个」无从区分
   run: { status: string; conclusion: string | null; workflowName: string; headBranch: string; url?: string } | null

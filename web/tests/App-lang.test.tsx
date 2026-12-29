@@ -102,6 +102,30 @@ afterEach(() => {
   localStorage.clear()
 })
 
+it("keeps the command palette shortcut from opening over settings", async () => {
+  stubFetch([repo({})])
+  render(<Harness />)
+  fireEvent.click(screen.getByRole("button", { name: "设置" }))
+  const settings = await screen.findByRole("dialog", { name: "设置" })
+  fireEvent.keyDown(settings, { key: "k", ctrlKey: true })
+  expect(screen.queryByRole("dialog", { name: "命令面板" })).toBeNull()
+})
+
+it("opens the add menu with button activation and exposes its expanded state", async () => {
+  stubFetch([])
+  render(<Harness />)
+  const trigger = screen.getByRole("button", { name: /新增/ })
+  expect(trigger.getAttribute("aria-expanded")).toBe("false")
+
+  fireEvent.click(trigger)
+  const scan = await screen.findByRole("menuitem", { name: "添加扫描目录" })
+  expect(trigger.getAttribute("aria-expanded")).toBe("true")
+
+  fireEvent.click(scan)
+  expect(trigger.getAttribute("aria-expanded")).toBe("false")
+  expect(await screen.findByRole("dialog", { name: "设置" })).toBeTruthy()
+})
+
 /**
  * C3：WebSocket 事件处理器定义在依赖数组为空的 effect 里（连接要活整个会话，t 不能进依赖，
  * 否则每切一次语言就重连），于是 t 被永久闭包在挂载时那个语言上。批量操作的完成回执因此

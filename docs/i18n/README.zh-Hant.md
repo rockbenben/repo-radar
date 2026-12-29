@@ -1,16 +1,21 @@
-<p align="center">
-  <img src="../../docs/images/board-zh.jpg" width="900" alt="repo·radar 看板：頂部一排告警燈，下面是待處理佇列，再往下每個儲存庫一張卡片，顯示分支、工作區狀態與一鍵開啟編輯器 / 終端 / 目錄" />
-</p>
-
 # repo-radar
 
-> 一個本機面板，替你盯著所有 Git 儲存庫，告訴你其中哪些需要你出手。
-
-[English](../../README.md) · [简体中文](../../README.zh.md) · **繁體中文** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Português](README.pt.md) · [Русский](README.ru.md) · [Italiano](README.it.md) · [العربية](README.ar.md) · [हिन्दी](README.hi.md) · [বাংলা](README.bn.md) · [ไทย](README.th.md) · [Türkçe](README.tr.md) · [Tiếng Việt](README.vi.md) · [Bahasa Indonesia](README.id.md)
+一個本機面板，替你盯著所有 Git 儲存庫，告訴你其中哪些需要你出手。
 
 [![365 開源計畫 #027](https://img.shields.io/badge/365%20%E9%96%8B%E6%BA%90%E8%A8%88%E7%95%AB-%23027-1f6feb)](https://github.com/rockbenben/365opensource)
 
 [⬇ 下載 Windows · macOS · Linux 版](https://github.com/rockbenben/repo-radar/releases/latest)
+
+<details>
+<summary>🌐 其他語言</summary>
+
+[English](../../README.md) · [简体中文](../../README.zh.md) · **繁體中文** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Português](README.pt.md) · [Русский](README.ru.md) · [Italiano](README.it.md) · [العربية](README.ar.md) · [हिन्दी](README.hi.md) · [বাংলা](README.bn.md) · [ไทย](README.th.md) · [Türkçe](README.tr.md) · [Tiếng Việt](README.vi.md) · [Bahasa Indonesia](README.id.md)
+
+</details>
+
+<p align="center">
+  <img src="../../docs/images/board-zh.jpg" width="900" alt="repo·radar 看板：頂部一排告警燈，下面是待處理佇列，再往下每個儲存庫一張卡片，顯示分支、工作區狀態與一鍵開啟編輯器 / 終端 / 目錄" />
+</p>
 
 你的 Git 儲存庫多到光靠腦子已經記不過來。repo-radar 替你盯著全部，只把此刻需要你處理的那幾個挑出來——其餘的就別再掛心了。
 
@@ -29,7 +34,7 @@
 | --- | --- | --- | --- |
 | 安裝 | `.exe` 安裝程式 | `.dmg` | `.AppImage` |
 | 關閉視窗 | 收進系統匣 | 收進系統匣 | 直接結束——用**開機自動啟動**讓它常駐 |
-| 改動監聽 | 掃描目錄下的儲存庫全覆蓋 | 同左 | 覆蓋前 200 個儲存庫（上限可在設定裡調高或取消）|
+| 改動監聽 | 掃描目錄下的儲存庫全覆蓋 | 同左 | 覆蓋最多 200 個儲存庫——收藏優先，其次按最近活躍（上限可在設定裡調高或取消）|
 
 **macOS 需要 13 (Ventura) 或更高版本**：Electron 44 起不再支援 macOS 12，本版內建 Electron 45。
 
@@ -55,11 +60,11 @@
 - **存成視圖** —— 任意篩選 + 排序 + 分組，命名後反覆用。
 - **批次操作** —— 對選取的儲存庫 fetch / pull / push，或在它們裡面執行同一條 shell 指令。單個失敗絕不拖住其餘的。
 - **就地處理** —— 詳情面板帶即時 diff 提交、切換分支、丟棄改動、清理已合併分支，並按需拉取 GitHub PR 與 CI。
-- **新增與遷移** —— **＋新增** 直接建好儲存庫並納入看板；清單匯出 / 匯入搬走的是儲存庫清單——路徑、遠端、分組、標籤——換機器時用它重建看板。
+- **新增與遷移** —— **＋新增** 直接建好儲存庫並納入看板；清單匯出 / 匯入搬走的是儲存庫清單——路徑、遠端、分組、標籤——換機器時用它重建看板。匯入時，已經在掃描目錄下的儲存庫會算作「已追蹤」，不會再次新增。
 
 頂部那排燈就是告警類型——無遠端、遊離 HEAD、未推送、未提交、落後遠端、遺留 stash。用不上的可以在 ⚙ 設定裡關掉。
 
-另有兩個分頁：**統計**（一年的提交熱力圖、最活躍與最不活躍）和 **工作記錄**（把某個日期範圍複製成 Markdown 週報）。
+另有兩個分頁：**統計**（一年的提交熱力圖、最活躍與最不活躍）和 **工作記錄**（可按提交人篩選，把某個日期範圍複製成 Markdown 週報；上次的日期範圍與提交人會被記住，篩選後一條都不剩時會說明原因）。
 
 深色儀表艙主題，在地化為 18 種語言，深淺兩套主題的文字對比度均依 WCAG AA 校準。
 
@@ -73,7 +78,7 @@
 
 全量掃描讀取本機 Git 狀態。可以單獨設定「遠端重新整理間隔」，讓有本機改動的儲存庫也能知道上游是否更新。開啟「自動拉取」後，定時重新整理還會快進符合條件的乾淨分支。每個儲存庫可以在詳情裡覆蓋自動拉取設定。
 
-對有 GitHub 遠端的儲存庫，GitHub 列透過 `gh` 每 12 分鐘及每輪重掃後重新整理 PR、issue 與 CI。
+GitHub 欄透過本機的 `gh` 查詢 PR、issue 與 CI。背景每 30 分鐘及每輪重掃後檢查快取，只對缺少結果或上次成功重新整理已超過 28 分鐘的儲存庫發起查詢。同一輪裡，同一 GitHub 儲存庫的本機副本共用一次查詢。查詢失敗時保留上次結果並延後重試，面板中的手動重新整理可立即重試；沒安裝或沒登入 `gh` 時會直接提示。
 
 ## 在背景安靜執行
 
@@ -85,7 +90,7 @@ Windows 與 macOS 上關閉視窗只會把 repo-radar 收進系統匣，重掃�
 
 ## 設定
 
-掃描目錄、排除目錄和開啟方式可以在 ⚙ 設定 → 掃描與開啟方式 裡改。其餘設定都在 `~/.repo-radar/config.json`，你很少需要開啟它；純顯示類的選擇（儲存的檢視、主題、語言、活動記錄）不在這裡，存在瀏覽器的網站儲存裡。完整欄位表、旁邊的快取檔案、以及用來跑第二實例的環境變數，見[設定參考](../configuration.md)。
+掃描目錄、排除目錄和開啟方式可以在 ⚙ 設定 → 掃描與開啟方式 裡改。其餘設定都在 `~/.repo-radar/config.json`，你很少需要開啟它；純顯示類的選擇（儲存的檢視、主題、語言、活動記錄、工作記錄的日期範圍與提交人）不在這裡，存在瀏覽器的網站儲存裡。完整欄位表、旁邊的快取檔案、以及用來跑第二實例的環境變數，見[設定參考](../configuration.md)。
 
 ## 已知限制
 

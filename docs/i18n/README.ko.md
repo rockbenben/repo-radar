@@ -1,16 +1,21 @@
-<p align="center">
-  <img src="../../docs/images/board-en.jpg" width="900" alt="repo·radar 보드: 상단의 경고 램프, 그 아래 처리 필요 큐, 그리고 저장소마다 한 장의 카드(브랜치, 작업 트리 상태, 에디터 / 터미널 / 폴더 원클릭)" />
-</p>
-
 # repo-radar
 
-> 모든 Git 저장소를 지켜보며 그중 어느 것에 당신의 손이 필요한지 알려주는 로컬 대시보드.
-
-[English](../../README.md) · [简体中文](../../README.zh.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · **한국어** · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Português](README.pt.md) · [Русский](README.ru.md) · [Italiano](README.it.md) · [العربية](README.ar.md) · [हिन्दी](README.hi.md) · [বাংলা](README.bn.md) · [ไทย](README.th.md) · [Türkçe](README.tr.md) · [Tiếng Việt](README.vi.md) · [Bahasa Indonesia](README.id.md)
+모든 Git 저장소를 지켜보며 그중 어느 것에 당신의 손이 필요한지 알려주는 로컬 대시보드.
 
 [![365 Open Source Plan #027](https://img.shields.io/badge/365%20Open%20Source%20Plan-%23027-1f6feb)](https://github.com/rockbenben/365opensource)
 
 [⬇ Windows · macOS · Linux 다운로드](https://github.com/rockbenben/repo-radar/releases/latest)
+
+<details>
+<summary>🌐 다른 언어</summary>
+
+[English](../../README.md) · [简体中文](../../README.zh.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · **한국어** · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Português](README.pt.md) · [Русский](README.ru.md) · [Italiano](README.it.md) · [العربية](README.ar.md) · [हिन्दी](README.hi.md) · [বাংলা](README.bn.md) · [ไทย](README.th.md) · [Türkçe](README.tr.md) · [Tiếng Việt](README.vi.md) · [Bahasa Indonesia](README.id.md)
+
+</details>
+
+<p align="center">
+  <img src="../../docs/images/board-en.jpg" width="900" alt="repo·radar 보드: 상단의 경고 램프, 그 아래 처리 필요 큐, 그리고 저장소마다 한 장의 카드(브랜치, 작업 트리 상태, 에디터 / 터미널 / 폴더 원클릭)" />
+</p>
 
 손으로 챙기기엔 Git 저장소가 너무 많습니다. repo-radar는 전부를 지켜보다가 지금 손이 필요한 몇 개만 보여줍니다——나머지는 잊고 지내도 됩니다.
 
@@ -29,7 +34,7 @@
 | --- | --- | --- | --- |
 | 설치 | `.exe` 설치 프로그램 | `.dmg` | `.AppImage` |
 | 창을 닫으면 | 트레이로 | 트레이로 | 종료됩니다——상주시키려면 **로그인 시 시작** |
-| 변경 감시 | 스캔 디렉터리 아래 전체 저장소 | 동일 | 앞의 200개까지(설정에서 상한을 올리거나 해제)|
+| 변경 감시 | 스캔 디렉터리 아래 전체 저장소 | 동일 | 최대 200개까지(즐겨찾기 우선, 다음으로 최근 활발한 순. 설정에서 상한을 올리거나 해제)|
 
 **macOS 13(Ventura) 이상**이 필요합니다: Electron 44에서 macOS 12 지원이 중단되었으며, 본 빌드는 Electron 45를 포함합니다.
 
@@ -55,11 +60,11 @@
 - **뷰 저장** —— 필터 + 정렬 + 그룹을 이름 붙여 재사용.
 - **일괄 처리** —— 선택한 저장소에 fetch / pull / push, 또는 같은 셸 명령을 한 번에. 하나가 실패해도 나머지는 멈추지 않습니다.
 - **그 자리에서 처리** —— 상세 패널에서 라이브 diff로 커밋, 브랜치 전환, 변경 폐기, 병합된 브랜치 정리, GitHub PR·CI 조회.
-- **만들고 옮기기** —— **＋새로 만들기**는 저장소를 만들어 바로 보드에 올립니다. 매니페스트 내보내기 / 가져오기는 저장소 목록——경로, 원격, 그룹, 태그——을 다른 기기로 옮깁니다.
+- **만들고 옮기기** —— **＋새로 만들기**는 저장소를 만들어 바로 보드에 올립니다. 매니페스트 내보내기 / 가져오기는 저장소 목록——경로, 원격, 그룹, 태그——을 다른 기기로 옮깁니다. 가져올 때 스캔 디렉터리 아래에 이미 있는 저장소는 이미 추적 중으로 집계되며 다시 추가되지 않습니다.
 
 상단의 램프가 경고 종류입니다——원격 없음, HEAD 분리, 미푸시, 미커밋, 원격보다 뒤처짐, stash 남음. 필요 없는 건 ⚙ 설정에서 끌 수 있습니다.
 
-탭이 둘 더 있습니다: **통계**(1년치 커밋 히트맵, 가장 활발한 / 뜸한 저장소)와 **작업 기록**(기간을 Markdown 주간 보고로 복사).
+탭이 둘 더 있습니다: **통계**(1년치 커밋 히트맵, 가장 활발한 / 뜸한 저장소)와 **작업 기록**(작성자로 거른 뒤 기간을 Markdown 주간 보고로 복사. 마지막 기간과 작성자는 기억되며, 작성자 필터로 커밋이 하나도 남지 않으면 이유를 알려 줍니다).
 
 어두운 계기판 테마, 18개 언어, 라이트·다크 두 테마 모두 텍스트 대비를 WCAG AA에 맞췄습니다.
 
@@ -73,7 +78,7 @@
 
 전체 스캔은 로컬 Git 상태를 읽습니다. 작업 중 업스트림 정보를 최신 상태로 유지하려면 별도의 **원격 새로고침 주기(분)**를 설정하세요. **자동 풀(Auto-pull)**을 켜면 예약된 새로고침 후 깨끗한 브랜치를 패스트포워드할 수도 있습니다. 각 리포지토리 상세 패널에서 해당 리포지토리의 자동 풀 설정을 덮어쓸 수 있습니다.
 
-GitHub 리포지토리의 경우, GitHub 열은 `gh` CLI를 사용하여 12분마다, 그리고 재스캔 직후에 PR, issue, CI를 새로고침합니다.
+GitHub 열은 로컬 `gh` CLI로 PR, issue, CI를 읽습니다. 백그라운드 확인은 30분마다 그리고 재스캔 후마다 실행되며, 결과가 없거나 마지막 성공 갱신이 28분을 넘긴 리포지토리만 조회합니다. 같은 GitHub 리포지토리의 로컬 복사본은 라운드마다 한 번의 조회를 공유합니다. 실패한 조회는 이전 결과를 유지하고 간격을 두고 재시도하며, 패널의 수동 새로고침은 즉시 다시 시도할 수 있고, `gh`가 없거나 로그인되지 않았을 때 알려 줍니다.
 
 ## 백그라운드에서 조용히
 
@@ -85,7 +90,7 @@ Windows와 macOS에서는 창을 닫으면 트레이로 내려가 재스캔, 감
 
 ## 설정
 
-스캔 디렉터리, 제외 폴더, 열기 명령은 ⚙ 설정 → 스캔 및 열기 명령에서 바꿉니다. 나머지는 `~/.repo-radar/config.json`에 있고 열 일은 거의 없습니다. 순수 표시 선택(저장한 보기, 테마, 언어, 활동 기록)은 브라우저 저장소에 있습니다. 전체 필드, 옆에 있는 캐시 파일, 두 번째 인스턴스를 띄우는 환경 변수는 [설정 레퍼런스](../configuration.md)를 보세요.
+스캔 디렉터리, 제외 폴더, 열기 명령은 ⚙ 설정 → 스캔 및 열기 명령에서 바꿉니다. 나머지는 `~/.repo-radar/config.json`에 있고 열 일은 거의 없습니다. 순수 표시 선택(저장한 보기, 테마, 언어, 활동 기록, 작업 기록의 기간과 작성자)은 브라우저 저장소에 있습니다. 전체 필드, 옆에 있는 캐시 파일, 두 번째 인스턴스를 띄우는 환경 변수는 [설정 레퍼런스](../configuration.md)를 보세요.
 
 ## 알려진 한계
 

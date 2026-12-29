@@ -3,6 +3,7 @@ import { type Config, checkMinutes, INVALID_WORKLOG_EXPORT_PATH, loadConfig, mer
 import { WsHub } from "./events"
 import { ACTION_ARGS, commitRepo, createBranch, createStash, deleteBranches, discardChanges, dropStashes, getMergedMainBranches, getRepoDetail, getRepoDiff, listStashes, type RepoAction, repoId, stashAction, stashDiff, switchBranch } from "./git"
 import { getGithubStatus, githubRemoteUrl, githubSlug } from "./github"
+import { isCalendarDay } from "./local-date"
 import { buildManifest, importManifest, isManifest } from "./manifest"
 import { mapLimit } from "./map-limit"
 import { type OpenTarget, openTarget } from "./open"
@@ -16,6 +17,7 @@ import { deriveGroup, type RepoStore } from "./store"
 import { type BatchDeps, startBatch, startExec } from "./tasks"
 import type { ActivityResponse, DiffPreview, HeatmapResponse, RepoMutation, RepoStatus, ScanStatus, StashesResponse, TaskStarted, WorklogExportStatus } from "./types"
 import { queryWorklog } from "./worklog"
+import type { WorklogIndex } from "./worklog-index"
 
 function enableRemoteRefresh(cfg: Config): void {
   if (cfg.autoFetchMinutes === 0) cfg.autoFetchMinutes = 60
@@ -44,9 +46,10 @@ export interface ApiExtras {
   syncRepos?: () => void
   lastScanAt?: () => string | null // 最近一次全量扫描完成时刻（ISO）；还没扫完过则为 null
   watchCoverage?: () => { watched: number; total: number } // 实际挂上监听的仓库数 / 本该监听的总数
+  worklogIndex?: WorklogIndex
   worklogStatus?: () => WorklogExportStatus
   exportWorklogNow?: () => Promise<boolean>
-  refreshInbox?: () => Promise<void> // 立即强制重拉各仓库的 GitHub PR/issue/CI（跳过 TTL）
+  refreshInbox?: () => Promise<GithubRefreshResult> // 立即强制重拉各仓库的 GitHub PR/issue/CI（跳过 TTL）
   boundPort?: () => number // 实际绑定的端口，同源白名单按它算。取函数而非数值：createApi 在 bind 之前就调用了，那时端口还没定
   devOrigins?: boolean // 放行 vite dev server（5173）。**只能在开发模式下为真**，见 DEV_ORIGINS
   version?: string // 应用版本，由宿主注入（桌面应用用 app.getVersion()）
@@ -69,6 +72,15 @@ export interface ApiExtras {
 const ACTIONS = new Set<string>(Object.keys(ACTION_ARGS))
 const OPEN_TARGETS = new Set<string>(["editor", "terminal", "explorer"])
 
+/**
+ * 手动刷新 GitHub「等我的」的结果。reason 说明为什么没刷新成功，界面据此给可行动的提示：
+ * - ghMissing：本机没装 gh（装好后再点）
+ * - ghNotLoggedIn：装了但没登录（gh auth login）
+ * - noRepos：没有带 GitHub 远程的仓库（无需刷新）
+ * 其余情况 ok；后台跑失败（网络/限流）不在这里下结论——每仓库有重试退避，界面只看广播。
+ */
+export type GithubRefreshResult = { ok: true } | { ok: false; reason: "ghMissing" | "ghNotLoggedIn" | "noRepos" }
+
 // createProject 专属的锁键：不是仓库 id，也不与 cloneRepo 共享。mkdir + git init 是秒级操作，
 // 退出时 10 秒的排空上限对它绰绰有余，包一层 withRepoLock 就够（见 /api/new-project 处的注释）。
 // 只有 createProject 用这个键——不会像早期版本的 "__scaffold__" 合成键那样把慢克隆也拖进来一起排队。
@@ -87,6 +99,28 @@ const NEW_PROJECT_LOCK_KEY = "__scaffold-new-project__"
 const DEV_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
 
 /**
+ * 打开编辑器/终端/目录失败 → 前端可本地化的错误码（`openFailed:<程序名>`）。
+ *
+ * 原始报错是 spawn 的英文 fs 报文（常带绝对路径），只写日志；界面按当前语言说
+ * 「找不到该程序；请到设置里改打开命令」（码 → 文案的映射在 web/src/lib/errText.ts）。
+ * 程序名依次取：spawn 错误的 path、ENOENT/批处理未找到的报文、命令模板的首个 token——
+ * 模板解析失败时首个 token 正是用户写错的那个程序名；兜底用整条模板（调用方已挡空模板），
+ * 保证 {detail} 永远有值。
+ */
+function openFailureCode(err: unknown, template: string): string {
+  const e = err as NodeJS.ErrnoException
+  const message = typeof e?.message === "string" ? e.message : String(err)
+  const first = /^(?:"([^"]*)"|'([^']*)'|(\S+))/.exec(template.trim())
+  const program =
+    (typeof e?.path === "string" ? e.path : "") ||
+    /^spawn (.+?) ENOENT/.exec(message)?.[1] ||
+    /launcher not found: (.+)$/.exec(message)?.[1] ||
+    (first ? (first[1] ?? first[2] ?? first[3] ?? "") : "")
+  const name = program.replace(/\\/g, "/").split("/").filter(Boolean).pop() ?? program
+  return `openFailed:${name === "" ? template.trim() : name}`
+}
+
+/**
  * 无 Origin 头（curl、同源导航）放行；有则必须在白名单内（防跨站页面驱动本地 API）。
  * port 省略时按 PORT——只有「还没绑定成功」的调用点会走到这个默认值。
  * allowDev 默认 false：漏传的后果是开发时自己不方便，而不是给发行版开一个洞。
@@ -95,6 +129,22 @@ export function originAllowed(origin: string | undefined, port: number = PORT, a
   if (origin === undefined) return true
   if (origin === `http://localhost:${port}` || origin === `http://127.0.0.1:${port}`) return true
   return allowDev && DEV_ORIGINS.includes(origin)
+}
+
+/**
+ * Origin is optional on GET. Verify the HTTP authority independently so a
+ * browser using an untrusted hostname cannot read repository metadata even
+ * if that hostname resolves to the loopback address. Keep the explicit Vite
+ * proxy exception; normal CLI requests use localhost or 127.0.0.1.
+ */
+export function hostAllowed(host: string | undefined, port: number = PORT, allowDev = false): boolean {
+  // Hono in-process callers do not carry a Host header. HTTP/1.1 browser
+  // requests do; a missing authority cannot establish an untrusted origin.
+  if (host === undefined) return true
+  const value = host.toLowerCase()
+  if (value === `localhost:${port}` || value === `127.0.0.1:${port}`) return true
+  if (port === 80 && (value === "localhost" || value === "127.0.0.1")) return true
+  return allowDev && DEV_ORIGINS.includes(`http://${value}`)
 }
 
 export function createApi(store: RepoStore, configFile: string, extras: ApiExtras = {}): Hono {
@@ -157,6 +207,11 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
 
   const boundPort = extras.boundPort ?? (() => PORT)
   const devOrigins = extras.devOrigins ?? false
+  // Apply to API, static navigation and WebSocket upgrades registered below.
+  app.use("*", async (c, next) => {
+    if (!hostAllowed(c.req.header("host"), boundPort(), devOrigins)) return c.text("forbidden host", 403)
+    await next()
+  })
   app.use("/api/*", async (c, next) => {
     if (!originAllowed(c.req.header("origin"), boundPort(), devOrigins)) return c.json({ error: "forbidden origin" }, 403)
     await next()
@@ -527,8 +582,8 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
 
   // 立即重拉各仓库的 GitHub「等我的」（PR/issue/CI），跳过 TTL；结果经 repo:updated 广播回来。等整轮跑完再返回。
   app.post("/api/github/refresh", async (c) => {
-    if (extras.refreshInbox) await extras.refreshInbox()
-    return c.json({ ok: true })
+    if (!extras.refreshInbox) return c.json<GithubRefreshResult>({ ok: true })
+    return c.json(await extras.refreshInbox())
   })
 
   /** 解析 JSON body 并要求它是个普通对象。`null` 是合法 JSON——c.req.json() 不会抛，
@@ -658,7 +713,8 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
     try {
       await openFn(template, repo.path, target)
     } catch (err) {
-      return c.json({ error: err instanceof Error ? err.message : String(err) }, 502)
+      console.error(`[repo-radar] 打开 ${target} 失败（${template}）：${err instanceof Error ? err.message : String(err)}`)
+      return c.json({ error: openFailureCode(err, template) }, 502)
     }
     const cfg = loadConfig(configFile)
     // 记住"上次打开"时间，让常用项目能按此排序置顶
@@ -715,7 +771,7 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
   // 导出：当前仓库清单（路径 + 远程 + 分组 + 标签），供备份 / 换机 / 分享
   app.get("/api/manifest", (c) => c.json(buildManifest(store.list(), new Date().toISOString())))
 
-  // 导入：把清单里本机已存在的仓库并入 manualRepos；不存在的作为 missing 返回（不自动克隆）
+  // 导入：把清单里本机已存在、且不在扫描根下的仓库并入 manualRepos；不存在的作为 missing 返回（不自动克隆）
   app.post("/api/manifest/import", async (c) => {
     let body: { manifest?: unknown }
     try {
@@ -725,7 +781,9 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
     }
     if (!isManifest(body.manifest)) return c.json({ error: "manifest must have a repos array of { path }" }, 400)
     const prev = loadConfig(configFile)
-    const { manualRepos, summary, added } = importManifest(body.manifest, prev.manualRepos)
+    // 传入扫描根：落在根下的仓库已由 scan() 纳入看板，不能重复记进 manualRepos（同机导入最常见的
+    // 情形就是清单条目全在扫描根下，否则「新增 N」会把整份本机清单都算成新增）
+    const { manualRepos, summary, added } = importManifest(body.manifest, prev.manualRepos, prev.roots)
     // 标签与分组也要跟着清单走：README 承诺「路径、远程、分组、标签」换机时一起搬，
     // 此前只搬了路径——换机后 config.json 的 tags 仍是空的，分组也没了，用户以为迁移完成了，
     // 组织信息其实静默消失。
@@ -829,9 +887,8 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
   app.get("/api/worklog", async (c) => {
     const since = c.req.query("since") ?? ""
     const until = c.req.query("until") ?? ""
-    const isDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s)
-    if (!isDay(since) || !isDay(until) || since > until) return c.json({ error: "bad range" }, 400)
-    return c.json(await queryWorklog(store.list(), since, until))
+    if (!isCalendarDay(since) || !isCalendarDay(until) || since > until) return c.json({ error: "bad range" }, 400)
+    return c.json(await queryWorklog(store.list(), since, until, extras.worklogIndex))
   })
 
   return app

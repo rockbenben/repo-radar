@@ -7,7 +7,7 @@ import { type Config, DEFAULT_CONFIG, loadConfig, saveConfig } from "./config"
 import { DescCache } from "./desc-cache"
 import { WsHub } from "./events"
 import { fastForwardUpstream, fetchRemoteUpstream } from "./git"
-import { getGithubDescription, getGithubInbox, ghAvailable, githubRemoteUrl, githubSlug } from "./github"
+import { getGithubDescription, getGithubInbox, ghAvailable, ghLoggedIn, githubRemoteUrl, githubSlug } from "./github"
 import { InboxCache } from "./inbox-cache"
 import { mapLimit } from "./map-limit"
 import { isPortUnavailable, PORT, portCandidates } from "./port"
@@ -16,7 +16,7 @@ import { drainRepoLocks, pendingRepoOps, trackPending } from "./queue"
 import { RepoCache } from "./repo-cache"
 import { IdentityLedger } from "./repo-identity"
 import { withRepoTarget } from "./repo-target"
-import { type ApiExtras, createApi, originAllowed } from "./routes"
+import { type ApiExtras, createApi, type GithubRefreshResult, originAllowed } from "./routes"
 import { createSerialQueue } from "./serial"
 import { createShutdown } from "./shutdown"
 import { diskStatic } from "./static"
@@ -24,6 +24,7 @@ import { clearStatsCache, evictRepoStats } from "./stats"
 import { RepoStore } from "./store"
 import type { GithubInbox, RepoStatus } from "./types"
 import { RepoWatcher } from "./watcher"
+import { WorklogIndex } from "./worklog-index"
 import { readWorktreeMarker, worktreeMarkers } from "./worktree-marker"
 
 export interface BackendOptions {
@@ -62,6 +63,23 @@ export function inboxEqual(before: GithubInbox | null, after: GithubInbox): bool
     before.latestIssue?.createdAt === after.latestIssue?.createdAt &&
     before.byViewer === after.byViewer
   )
+}
+
+/**
+ * 手动刷新 GitHub「等我的」的前置判定：返回为什么这次刷新没法开始，null = 可以跑。
+ * 只把「用户自己能解决」的三类原因挑出来（没有 GitHub 仓库 / 没装 gh / 装了没登录）；
+ * 抽成独立函数是为了能脱离 HTTP 与端口脚手架单测这三条纯判定，后台轮询不走这里。
+ * ghInstalled/ghSignedIn 可注入，测试不必真去 spawn gh。
+ */
+export async function manualRefreshReason(
+  targetCount: number,
+  ghInstalled: () => Promise<boolean> = ghAvailable,
+  ghSignedIn: () => Promise<boolean> = ghLoggedIn,
+): Promise<"noRepos" | "ghMissing" | "ghNotLoggedIn" | null> {
+  if (targetCount === 0) return "noRepos"
+  if (!(await ghInstalled())) return "ghMissing"
+  if (!(await ghSignedIn())) return "ghNotLoggedIn"
+  return null
 }
 
 export interface Backend {
@@ -499,8 +517,10 @@ export function createBackend(options: BackendOptions): Backend {
       })
   }, structure.onStructureChanged)
 
+  const worklogIndex = new WorklogIndex(join(dirname(configFile), "worklog-index.sqlite"))
   // 本地扫描与远程刷新分别计时。
   const automation = createAutomation({
+    worklogIndex,
     configFile,
     watcher,
     listRepos: () => store.list(),
@@ -620,13 +640,18 @@ export function createBackend(options: BackendOptions): Backend {
   const rescanScheduler = createRescanScheduler<RepoStatus[]>({ run: doRescanAndWatch, scanTargets })
   const rescanAndWatch = (force = false): Promise<RepoStatus[]> => rescanScheduler.trigger(force)
 
-  // 手动刷新 GitHub「等我的」：强制标记后跑一轮（跳过 TTL），跑完再返回
-  const refreshInbox = async (): Promise<void> => {
+  // 手动刷新 GitHub「等我的」：先回可行动的原因（没装 gh / 没登录 / 没有 GitHub 仓库），
+  // 再强制标记跑一轮（跳过 TTL），跑完再返回。检查都只发生在手动路径上，后台轮询不付这笔开销。
+  const refreshInbox = async (): Promise<GithubRefreshResult> => {
+    const blocker = await manualRefreshReason(githubTargets(() => true).length)
+    if (blocker !== null) return { ok: false, reason: blocker }
     inboxForce = true
     await enrichGithubInbox()
+    return { ok: true }
   }
 
   const app = createApi(store, configFile, {
+    worklogIndex,
     hub,
     rescan: () => rescanAndWatch(),
     rescanFresh: () => rescanAndWatch(true),
@@ -709,6 +734,7 @@ export function createBackend(options: BackendOptions): Backend {
     // dispose 而不是 close：退出之后不再接受任何重新建立监听的请求，见 watcher.ts 的 dispose
     closeWatcher: () => watcher.dispose(),
     flushCaches: () => {
+      worklogIndex.close()
       inboxCache.flush()
       repoCache.flush() // 防抖窗口 1s：硬退会丢最后一轮缓存写入，下次启动白白付一轮全价
       // 账本丢一轮写入的代价比缓存大得多：本轮认领/铸造的结果没落盘，下次启动这些仓库

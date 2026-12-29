@@ -1,3 +1,4 @@
+import { App } from "antd"
 import { useEffect, useId, useRef, useState } from "react"
 import { githubInboxUrl, githubRemoteUrl, githubSlug, isGithubInboxKind } from "../../../shared/src/github"
 import { useT } from "../i18n"
@@ -31,6 +32,7 @@ export function CockpitHero({
   onToggle: () => void
 }) {
   const t = useT()
+  const { message } = App.useApp()
   const [refreshing, setRefreshing] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const queueId = useId()
@@ -43,7 +45,14 @@ export function CockpitHero({
   const refresh = async () => {
     setRefreshing(true)
     try {
-      await fetch("/api/github/refresh", { method: "POST" })
+      const res = await fetch("/api/github/refresh", { method: "POST" })
+      const body = (await res.json().catch(() => null)) as { ok?: boolean; reason?: string } | null
+      if (!mounted.current) return
+      // 服务端回 reason 说明这次刷新为什么没跑起来：没装 gh / 没登录按错误提示（文案复用详情
+      // 面板同一套 err.*）；noRepos 本来就没有可拉的东西，按成功处理（后台失败走每仓库退避，不在这里报）
+      if (body?.reason === "ghMissing") message.error(t("err.ghMissing"))
+      else if (body?.reason === "ghNotLoggedIn") message.error(t("err.ghNotLoggedIn"))
+      else if (res.ok) message.success(t("home.refreshed"))
     } catch {
       /* 忽略：失败不影响已显示的数据 */
     } finally {

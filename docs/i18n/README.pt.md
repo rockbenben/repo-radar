@@ -1,14 +1,19 @@
-<p align="center">
-  <img src="../../docs/images/board-en.jpg" width="900" alt="Painel do repo·radar: luzes de alerta no topo, fila «precisa de você» abaixo e um cartão por repo com branch, estado da árvore de trabalho e editor / terminal / pasta em um clique" />
-</p>
-
 # repo-radar
 
-> Plano 365 Open Source #027 · Um painel local que fica de olho em todos os seus repos Git e mostra quais precisam de você.
+Plano 365 Open Source #027 · Um painel local que fica de olho em todos os seus repos Git e mostra quais precisam de você.
+
+[⬇ Baixar para Windows · macOS · Linux](https://github.com/rockbenben/repo-radar/releases/latest)
+
+<details>
+<summary>🌐 Outros idiomas</summary>
 
 [English](../../README.md) · [简体中文](../../README.zh.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · **Português** · [Русский](README.ru.md) · [Italiano](README.it.md) · [العربية](README.ar.md) · [हिन्दी](README.hi.md) · [বাংলা](README.bn.md) · [ไทย](README.th.md) · [Türkçe](README.tr.md) · [Tiếng Việt](README.vi.md) · [Bahasa Indonesia](README.id.md)
 
-[⬇ Baixar para Windows · macOS · Linux](https://github.com/rockbenben/repo-radar/releases/latest)
+</details>
+
+<p align="center">
+  <img src="../../docs/images/board-en.jpg" width="900" alt="Painel do repo·radar: luzes de alerta no topo, fila «precisa de você» abaixo e um cartão por repo com branch, estado da árvore de trabalho e editor / terminal / pasta em um clique" />
+</p>
 
 Você tem mais repos Git do que consegue acompanhar de cabeça. O repo-radar vigia todos e mostra os poucos que precisam de você agora — o resto pode sair da sua mente.
 
@@ -27,7 +32,7 @@ O que precisa de ação sobe como uma fila: um item por repo, por urgência. Dis
 | --- | --- | --- | --- |
 | Instalação | instalador `.exe` | `.dmg` | `.AppImage` |
 | Fechar a janela | vai para a bandeja | vai para a bandeja | encerra — use **Iniciar ao fazer login** para mantê-lo |
-| Monitorar mudanças | todos os repos sob um diretório de varredura | idem | os primeiros 200 repos (o limite sobe ou sai nas configurações) |
+| Monitorar mudanças | todos os repos sob um diretório de varredura | idem | até 200 repos — favoritos primeiro, depois os mais ativos recentemente (o limite sobe ou sai nas configurações) |
 
 **macOS 13 (Ventura) ou mais recente** é necessário: o Electron 44 removeu o suporte ao macOS 12, e esta versão traz o Electron 45.
 
@@ -53,17 +58,17 @@ Um cartão por repo — cor de saúde, branch, detalhe da árvore de trabalho, a
 - **Salvar uma visão** — qualquer filtro + ordenação + agrupamento, nomeado e reutilizável.
 - **Agir em lote** — fetch / pull / push nos repos selecionados, ou um mesmo comando de shell em todos. Um repo falhando nunca para os demais.
 - **Trabalhar no lugar** — o painel de detalhes faz commit com diff ao vivo, troca de branch, descarta mudanças, limpa branches mesclados e busca PR e CI do GitHub sob demanda.
-- **Criar e mover repos** — **+ Novo** cria um repo e o coloca direto no painel; exportar / importar o manifesto leva a lista de repos — caminhos, remotos, grupos, tags — para outra máquina.
+- **Criar e mover repos** — **+ Novo** cria um repo e o coloca direto no painel; exportar / importar o manifesto leva a lista de repos — caminhos, remotos, grupos, tags — para outra máquina. Ao importar, repos que já estão sob um diretório de varredura contam como já rastreados em vez de serem adicionados de novo.
 
 As luzes no topo são os tipos de alerta — sem remoto, HEAD desanexado, sem push, sem commit, atrás do remoto, stash pendente. Desligue as que não interessam em ⚙ Configurações.
 
-Mais duas abas: **Estatísticas** (heatmap de commits de um ano, repos mais e menos ativos) e **Registro de trabalho** (copiar um intervalo de datas como relatório semanal em Markdown).
+Mais duas abas: **Estatísticas** (heatmap de commits de um ano, repos mais e menos ativos) e **Registro de trabalho** (filtrar por autor e copiar um intervalo de datas como relatório semanal em Markdown; o último intervalo e autor são lembrados, e se o filtro de autor esconder todos os commits, isso é explicado).
 
 Tema escuro de cockpit de instrumentos, localizado em 18 idiomas, com contraste de texto ajustado ao WCAG AA nos dois temas.
 
 ## Mantendo-se atualizado
 
-O padrão é uma revarredura de reserva a cada 30 minutos mais a revarredura manual da barra. Uma revarredura só lê o estado local do git — ela nunca contata um remoto para descobrir o que mudou.
+O padrão é uma revarredura de reserva a cada 30 minutos mais a revarredura manual da barra. O painel mostra o estado local do Git assim que a varredura termina.
 
 A varredura automática por monitoramento de arquivos vem **desligada por padrão** e é opcional nas configurações. Ela também é local, mas com vários projetos compilando ao mesmo tempo o buffer de notificações do kernel transborda o tempo todo, e transbordar significa eventos perdidos em que não dá mais para confiar — a única resposta segura é outra revarredura, limitada com backoff exponencial a no máximo uma a cada 30 minutos. Mesmo assim, preço fixo alto demais para uma ferramenta de dar uma olhada no que mudou. Ligada, repos novos, apagados ou renomeados aparecem em segundos.
 
@@ -71,7 +76,7 @@ Renomeie ou mova um repo e ele mantém tags, favorito, estado de arquivo e notas
 
 As varreduras completas leem o estado local do Git. Defina um **Intervalo de atualização remota (minutos)** separado para manter as informações do upstream atualizadas enquanto trabalha. O **Auto-pull** também pode avançar (fast-forward) branches limpas após uma atualização agendada. Os detalhes do repositório permitem substituir a política de auto-pull para aquele repositório.
 
-Para repositórios do GitHub, a coluna do GitHub usa a CLI `gh` para atualizar PRs, issues e CI a cada 12 minutos e após cada nova varredura.
+A coluna do GitHub lê PRs, issues e CI pela CLI local `gh`. Uma verificação em segundo plano roda a cada 30 minutos e após cada nova varredura, e só consulta os repositórios cujos resultados faltam ou cuja última atualização bem-sucedida tem mais de 28 minutos. As cópias locais do mesmo repositório do GitHub compartilham uma consulta por rodada. Consultas que falham mantêm o resultado anterior e esperam mais para tentar de novo; a atualização manual no painel pode tentar imediatamente e avisa quando `gh` não está instalado ou não está autenticado.
 
 ## Roda quieto em segundo plano
 
@@ -83,7 +88,7 @@ Ative **Iniciar ao fazer login** e ele sobe sem janela junto com sua sessão. No
 
 ## Configuração
 
-Diretórios de varredura, pastas excluídas e os comandos de abertura são editáveis em ⚙ Configurações → Varredura e comandos de abertura. O resto fica em `~/.repo-radar/config.json`, que você raramente precisa abrir; escolhas puramente de exibição (vistas salvas, tema, idioma, registro de atividade) ficam no armazenamento do navegador. A lista completa de campos, os arquivos de cache ao lado e as variáveis de ambiente para rodar uma segunda instância estão na [referência de configuração](../configuration.md).
+Diretórios de varredura, pastas excluídas e os comandos de abertura são editáveis em ⚙ Configurações → Varredura e comandos de abertura. O resto fica em `~/.repo-radar/config.json`, que você raramente precisa abrir; escolhas puramente de exibição (vistas salvas, tema, idioma, registro de atividade, intervalo de datas e autor do registro de trabalho) ficam no armazenamento do navegador. A lista completa de campos, os arquivos de cache ao lado e as variáveis de ambiente para rodar uma segunda instância estão na [referência de configuração](../configuration.md).
 
 ## Limitações conhecidas
 

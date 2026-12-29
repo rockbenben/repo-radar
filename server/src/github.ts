@@ -44,6 +44,16 @@ export async function ghAvailable(): Promise<boolean> {
 }
 
 /**
+ * 本机 gh 是否已登录。用 `gh auth token` 而不是 `gh auth status`：前者只读本地凭据，
+ * 不联网——手动刷新是用户点了才触发的，网络抖动不该被误报成「没登录」。
+ * 不缓存失败（可能刚登录完），成功也不缓存：每次只 spawn 一次、只发生在手动刷新路径上。
+ */
+export async function ghLoggedIn(): Promise<boolean> {
+  const res = await runGh(process.cwd(), ["auth", "token"])
+  return res.code === 0 && res.stdout.trim() !== ""
+}
+
+/**
  * 取指定 GitHub 仓库（owner/repo）的描述。显式传仓库、不依赖 cwd 的默认远程，
  * 避免多远程时 gh 选错仓库、与缓存键不一致。
  * 区分两种「拿不到」：查询失败（未登录/网络/限流）返回 null——调用方**不要缓存**，下次重试；
@@ -236,8 +246,11 @@ export async function getGithubStatus(cwd: string, slug: string | null): Promise
   const prRes = await runGh(cwd, ["pr", "list", "--repo", slug, "--state", "open", "--limit", String(PR_LIST_LIMIT), "--json", "number,title,url,isDraft,createdAt"])
   if (prRes.code !== 0) {
     const msg = prRes.stderr.trim().split("\n").pop() || "ghQueryFailed"
-    // 常见：未登录、当前目录不是 GitHub 仓库
-    return { ...empty, error: /auth|logged in|login/i.test(msg) ? "ghNotLoggedIn" : msg }
+    // 未登录是用户自己能解决的一类，回码让界面按语言提示「运行 gh auth login」；
+    // 其余失败同样回码（文案「GitHub 查询失败」），原文只留日志——gh 的英文诊断
+    // 既不可行动，也不跟随界面语言。详情面板按码本地化（web/src/lib/errText.ts）。
+    console.error(`[repo-radar] gh pr list failed for ${slug}: ${msg}`)
+    return { ...empty, error: /auth|logged in|login/i.test(msg) ? "ghNotLoggedIn" : "ghQueryFailed" }
   }
 
   let prs: GithubStatus["prs"] = []

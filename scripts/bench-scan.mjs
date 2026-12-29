@@ -7,10 +7,10 @@
 //
 // 用法：
 //   npm run bench                                       # 300 个仓库（50 个脏），c8 vs c16
-//   node scripts/bench-scan.mjs --repos=60 --rounds=1   # 快跑一遍
-//   node scripts/bench-scan.mjs --levels=8,16,32 --keep
+//   npm run bench -- --repos=60 --rounds=1
+//   npm run bench --silent -- --store --repos=100 --rounds=1  # RepoStore JSON
 import { spawnSync } from "node:child_process"
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -22,6 +22,8 @@ const REPOS = Number(arg("repos", 300))
 const LEVELS = arg("levels", "8,16").split(",").map(Number)
 const ROUNDS = Number(arg("rounds", 2))
 const KEEP = process.argv.includes("--keep")
+const STORE = process.argv.includes("--store")
+const log = STORE ? console.error : console.log
 
 /** 工作池：只用来并发建 fixture，不参与计时 */
 async function pool(items, limit, fn) {
@@ -33,7 +35,7 @@ async function pool(items, limit, fn) {
 }
 
 const git = (cwd, args) => {
-  const r = spawnSync("git", args, { cwd, stdio: "ignore" })
+  const r = spawnSync("git", args, { cwd, stdio: ["ignore", "ignore", "inherit"] })
   if (r.status !== 0) throw new Error(`git ${args.join(" ")} 失败于 ${cwd}`)
 }
 
@@ -54,7 +56,7 @@ async function makeFixture(dir) {
       git(repo, ["init", "-q", "."])
       git(repo, ["add", "."])
       git(repo, [...identity, "commit", "-qm", "init"])
-      if (i % 6 === 0) {
+      if (!STORE && i % 6 === 0) {
         writeFileSync(join(repo, "a.js"), `export const n = ${i}\n// 待提交的改动\n`)
         writeFileSync(join(repo, "b.js"), "未跟踪\n")
       }
@@ -113,31 +115,48 @@ const median = (xs) => {
 }
 
 async function main() {
-  const work = join(tmpdir(), "repo-radar-bench")
+  if (![REPOS, ROUNDS].every(n => Number.isSafeInteger(n) && n > 0)) throw new Error("repos 和 rounds 必须是正整数")
+  // 防止从 Git hook 继承 GIT_DIR / GIT_INDEX_FILE，也避免全局 ignores、签名或 hooks 改变 fixture。
+  for (const key of Object.keys(process.env)) if (/^GIT_/i.test(key)) delete process.env[key]
+
+  process.env.GIT_CONFIG_NOSYSTEM = "1"
+  const work = mkdtempSync(join(tmpdir(), "repo-radar-bench-"))
+  try {
+    process.env.GIT_CONFIG_GLOBAL = join(work, "gitconfig")
+    await run(work)
+  } finally {
+    if (KEEP) log(`基准目录已保留：${work}`)
+    else rmSync(work, { recursive: true, force: true, maxRetries: 3 })
+  }
+}
+
+async function run(work) {
   const repos = join(work, "repos")
-  rmSync(work, { recursive: true, force: true })
 
   const t0 = Date.now()
-  console.log(`建 ${REPOS} 个合成仓库于 ${repos}`)
+  log(`建 ${REPOS} 个合成仓库于 ${repos}`)
   const made = await makeFixture(repos)
-  console.log(`  ${made} 个就绪，用时 ${((Date.now() - t0) / 1000).toFixed(1)}s`)
+  log(`  ${made} 个就绪，用时 ${((Date.now() - t0) / 1000).toFixed(1)}s`)
 
   const { build } = await import("esbuild")
   const outfile = join(work, "bench.mjs")
   await build({
-    stdin: { contents: ENTRY, resolveDir: SERVER, sourcefile: "bench-scan-entry.ts", loader: "ts" },
+    ...(STORE ? { entryPoints: [join(SERVER, "../scripts/bench-store.ts")] } : {
+      stdin: { contents: ENTRY, resolveDir: SERVER, sourcefile: "bench-scan-entry.ts", loader: "ts" },
+    }),
     bundle: true,
     platform: "node",
     format: "esm", // 入口里有顶层 await
     outfile,
   })
 
-  const child = spawnSync(process.execPath, [outfile, repos, ...LEVELS, ROUNDS], { encoding: "utf8" })
-  if (child.status !== 0) {
-    console.error(child.stderr)
-    rmSync(work, { recursive: true, force: true })
-    process.exit(1)
+  if (STORE) {
+    const child = spawnSync(process.execPath, [outfile, repos, REPOS, ROUNDS], { stdio: "inherit" })
+    if (child.status !== 0) throw child.error ?? new Error("RepoStore 基准失败")
+    return
   }
+  const child = spawnSync(process.execPath, [outfile, repos, ...LEVELS, ROUNDS], { encoding: "utf8" })
+  if (child.status !== 0) throw child.error ?? new Error(child.stderr)
 
   const runs = new Map(LEVELS.map((c) => [c, []]))
   let measured = 0
@@ -156,8 +175,6 @@ async function main() {
   }
   console.log(`\n判读：倍率在 0.95–1.05 之间就是噪声，不足以动 store.ts 的 CONCURRENCY。`)
   console.log(`总耗时 ${((Date.now() - t0) / 1000).toFixed(0)}s`)
-  if (KEEP) console.log(`仓库目录已保留：${repos}`)
-  else rmSync(work, { recursive: true, force: true })
 }
 
-main()
+await main()

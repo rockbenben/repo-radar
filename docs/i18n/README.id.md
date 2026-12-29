@@ -1,14 +1,19 @@
-<p align="center">
-  <img src="../../docs/images/board-en.jpg" width="900" alt="Papan repo·radar: lampu peringatan di atas, antrean «perlu tindakan» di bawahnya, lalu satu kartu per repo dengan branch, status working tree, dan editor / terminal / folder sekali klik" />
-</p>
-
 # repo-radar
 
-> Rencana 365 Open Source #027 · Dasbor lokal yang mengawasi semua Git repo Anda dan menunjukkan mana yang butuh perhatian Anda.
+Rencana 365 Open Source #027 · Dasbor lokal yang mengawasi semua Git repo Anda dan menunjukkan mana yang butuh perhatian Anda.
+
+[⬇ Unduh untuk Windows · macOS · Linux](https://github.com/rockbenben/repo-radar/releases/latest)
+
+<details>
+<summary>🌐 Bahasa lain</summary>
 
 [English](../../README.md) · [简体中文](../../README.zh.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Português](README.pt.md) · [Русский](README.ru.md) · [Italiano](README.it.md) · [العربية](README.ar.md) · [हिन्दी](README.hi.md) · [বাংলা](README.bn.md) · [ไทย](README.th.md) · [Türkçe](README.tr.md) · [Tiếng Việt](README.vi.md) · **Bahasa Indonesia**
 
-[⬇ Unduh untuk Windows · macOS · Linux](https://github.com/rockbenben/repo-radar/releases/latest)
+</details>
+
+<p align="center">
+  <img src="../../docs/images/board-en.jpg" width="900" alt="Papan repo·radar: lampu peringatan di atas, antrean «perlu tindakan» di bawahnya, lalu satu kartu per repo dengan branch, status working tree, dan editor / terminal / folder sekali klik" />
+</p>
 
 Repo Git Anda sudah lebih banyak daripada yang bisa diingat sendiri. repo-radar mengawasi semuanya dan menunjukkan yang sedikit itu — yang memang butuh Anda sekarang. Sisanya boleh Anda lupakan.
 
@@ -27,7 +32,7 @@ Yang butuh tindakan naik ke atas sebagai antrean: satu entri per repo, diurutkan
 | --- | --- | --- | --- |
 | Pemasangan | penginstal `.exe` | `.dmg` | `.AppImage` |
 | Menutup jendela | masuk ke tray | masuk ke tray | keluar — pakai **Jalankan saat login** agar tetap aktif |
-| Memantau perubahan | semua repo di bawah direktori pemindaian | sama | 200 repo pertama (batasnya bisa dinaikkan atau dilepas di setelan) |
+| Memantau perubahan | semua repo di bawah direktori pemindaian | sama | hingga 200 repo — favorit dulu, lalu yang terakhir aktif (batasnya bisa dinaikkan atau dilepas di setelan) |
 
 Diperlukan **macOS 13 (Ventura) atau lebih baru**: Electron 44 menghentikan dukungan macOS 12, dan build ini menyertakan Electron 45.
 
@@ -53,17 +58,17 @@ Satu kartu per repo — warna kesehatan, branch, rincian working tree, ahead/beh
 - **Menyimpan tampilan** — filter + urutan + pengelompokan apa pun, diberi nama dan dipakai ulang.
 - **Bertindak massal** — fetch / pull / push pada repo terpilih, atau satu perintah shell di semuanya. Satu repo gagal tidak pernah menghentikan sisanya.
 - **Menggarap di tempat** — panel detail melakukan commit dengan diff langsung, ganti branch, buang perubahan, bersihkan branch yang sudah di-merge, dan menarik PR & CI GitHub sesuai permintaan.
-- **Membuat dan memindahkan** — **+ Baru** membuat repo dan langsung menaruhnya di papan; ekspor / impor manifest memindahkan daftar repo — jalur, remote, grup, tag — ke mesin lain.
+- **Membuat dan memindahkan** — **+ Baru** membuat repo dan langsung menaruhnya di papan; ekspor / impor manifest memindahkan daftar repo — jalur, remote, grup, tag — ke mesin lain. Saat impor, repo yang sudah berada di bawah direktori pemindaian dihitung sebagai sudah dilacak, bukan ditambahkan lagi.
 
 Lampu di bagian atas adalah jenis peringatan — tanpa remote, HEAD terpisah, belum di-push, belum di-commit, tertinggal dari remote, stash tersisa. Matikan yang tidak Anda perlukan di ⚙ Pengaturan.
 
-Dua tab lagi: **Statistik** (heatmap commit setahun, repo paling aktif dan paling sepi) dan **Catatan kerja** (menyalin rentang tanggal sebagai laporan mingguan Markdown).
+Dua tab lagi: **Statistik** (heatmap commit setahun, repo paling aktif dan paling sepi) dan **Catatan kerja** (saring menurut penulis lalu salin rentang tanggal sebagai laporan mingguan Markdown; rentang dan penulis terakhir diingat, dan bila filter penulis menyembunyikan semua commit, alasannya dijelaskan).
 
 Tema gelap instrument-cockpit, dilokalkan ke 18 bahasa, kontras teks disetel ke WCAG AA di tema terang maupun gelap.
 
 ## Tetap mutakhir
 
-Bawaannya: pemindaian ulang cadangan tiap 30 menit plus pemindaian manual dari toolbar. Pemindaian ulang hanya membaca keadaan git lokal — ia tidak pernah menghubungi remote untuk mencari tahu apa yang berubah.
+Bawaannya: pemindaian ulang cadangan tiap 30 menit plus pemindaian manual dari toolbar. Papan menampilkan keadaan Git lokal begitu pemindaian selesai.
 
 Pemindaian otomatis lewat pemantauan berkas **mati secara bawaan** dan diaktifkan dari setelan. Ini pun lokal, tapi kalau beberapa proyek sedang dibangun bersamaan, buffer notifikasi kernel meluap terus, dan setiap luapan berarti event yang hilang dan tak bisa dipercaya lagi — satu-satunya jawaban aman adalah pemindaian ulang lagi, dibatasi backoff eksponensial paling banyak sekali tiap 30 menit. Tetap saja terlalu mahal sebagai biaya tetap untuk alat yang dipakai sekadar melihat apa yang berubah. Kalau diaktifkan, repo baru, terhapus, atau berganti nama muncul dalam hitungan detik.
 
@@ -71,7 +76,7 @@ Ganti nama atau pindahkan repo, tag, bintang, status arsip, dan catatannya ikut.
 
 Pemindaian penuh membaca status Git lokal. Atur **Interval penyegaran remote (menit)** tersendiri untuk menjaga informasi upstream tetap terkini saat Anda bekerja. **Auto-pull** juga dapat mempercepat (fast-forward) cabang yang bersih setelah penyegaran terjadwal. Rincian repositori memungkinkan Anda mengganti kebijakan auto-pull untuk repositori tersebut.
 
-Untuk repositori GitHub, kolom GitHub menggunakan CLI `gh` untuk menyegarkan PR, issue, dan CI setiap 12 menit serta setelah setiap pemindaian ulang.
+Kolom GitHub membaca PR, issue, dan CI lewat CLI `gh` lokal. Pemeriksaan latar berjalan tiap 30 menit dan setelah setiap pemindaian ulang, dan hanya menanyakan repositori yang hasilnya belum ada atau yang terakhir berhasil disegarkan lebih dari 28 menit lalu. Salinan lokal dari repositori GitHub yang sama berbagi satu kueri tiap putaran. Kueri yang gagal mempertahankan hasil sebelumnya dan menunggu lebih lama untuk mencoba lagi; penyegaran manual di panel bisa langsung mencoba lagi dan memberi tahu bila `gh` tidak terpasang atau belum login.
 
 ## Berjalan tenang di latar
 
@@ -83,7 +88,7 @@ Aktifkan **Jalankan saat login** dan ia mulai tanpa jendela bersama sesi Anda. N
 
 ## Konfigurasi
 
-Direktori pemindaian, folder yang dikecualikan, dan perintah buka bisa diubah di ⚙ Pengaturan → Pemindaian & perintah buka. Sisanya ada di `~/.repo-radar/config.json`, yang jarang perlu Anda buka; pilihan murni tampilan (tampilan tersimpan, tema, bahasa, catatan aktivitas) ada di penyimpanan peramban. Daftar lengkap field, berkas cache di sebelahnya, dan variabel lingkungan untuk menjalankan instance kedua ada di [referensi konfigurasi](../configuration.md).
+Direktori pemindaian, folder yang dikecualikan, dan perintah buka bisa diubah di ⚙ Pengaturan → Pemindaian & perintah buka. Sisanya ada di `~/.repo-radar/config.json`, yang jarang perlu Anda buka; pilihan murni tampilan (tampilan tersimpan, tema, bahasa, catatan aktivitas, rentang tanggal dan penulis catatan kerja) ada di penyimpanan peramban. Daftar lengkap field, berkas cache di sebelahnya, dan variabel lingkungan untuk menjalankan instance kedua ada di [referensi konfigurasi](../configuration.md).
 
 ## Batasan yang diketahui
 
