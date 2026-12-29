@@ -27,12 +27,12 @@ let counter = 0
  */
 export function startBatch(
   action: RepoAction, repoIds: string[], deps: BatchDeps, scope: "batch" | "single" = "batch",
-  pushes?: ReadonlyMap<string, string>,
+  revisions?: ReadonlyMap<string, string>,
 ): string {
   const taskId = `batch-${RUN_ID}-${++counter}`
   const results: BatchResultItem[] = []
   const total = repoIds.length
-  const targets = repoIds.map((id) => ({ id, repo: deps.getRepo(id), revision: pushes?.get(id) }))
+  const targets = repoIds.map((id) => ({ id, repo: deps.getRepo(id), revision: revisions?.get(id) }))
 
   const progress = (current: string | null, finished: boolean): void => {
     const payload: BatchProgress = { taskId, action, done: results.length, total, current, results: [...results], finished, scope }

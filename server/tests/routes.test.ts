@@ -7,8 +7,8 @@ import { DEFAULT_PORT } from "../src/port"
 import { drainRepoLocks, pendingRepoOps } from "../src/queue"
 import { createApi } from "../src/routes"
 import { RepoStore } from "../src/store"
-import type { IndexState, PushPreview, RepoDiff } from "../src/types"
-import { cleanupFixtures, git, makeRepo, makeRepoWithUpstream } from "./fixtures"
+import type { IndexState, PullPreview, PushPreview, RepoDiff } from "../src/types"
+import { cleanupFixtures, git, makeBehindRepo, makeRepo, makeRepoWithUpstream } from "./fixtures"
 
 afterAll(cleanupFixtures)
 
@@ -655,6 +655,32 @@ describe("api", () => {
     expect((await post(single, { pushes: fresh.items })).status).toBe(200)
     await drainRepoLocks(15000)
     expect(git(bare, "rev-parse", "main")).toBe(git(repo, "rev-parse", "HEAD"))
+  })
+
+  it("requires reviewed pulls and reads the live upstream even with stale tracking refs", async () => {
+    const repo = makeBehindRepo()
+    const bare = git(repo, "remote", "get-url", "origin").trim()
+    const before = git(repo, "rev-parse", "HEAD")
+    const tip = git(bare, "rev-parse", "main")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    const config = { ...structuredClone(DEFAULT_CONFIG), manualRepos: [repo] }
+    const store = new RepoStore(() => config)
+    await store.refreshAll()
+    const id = store.list()[0].id
+    const app = createApi(store, join(repo, ".git", "test.json"))
+    const post = (url: string, data: object) => app.request(url, { method: "POST", body: JSON.stringify(data) })
+    const single = `/api/repos/${id}/pull`
+    const batch = { action: "pull", repoIds: [id] }
+    expect((await post(single, {})).status).toBe(400)
+    expect((await post("/api/batch", batch)).status).toBe(400)
+    const { items } = await (await post("/api/pull-preview", batch)).json() as { items: PullPreview[] }
+    expect(items[0]).toMatchObject({ branch: "main", remote: "origin", destination: "main", head: tip.trim(), localHead: before.trim() })
+    expect(JSON.stringify(items)).not.toContain(basename(bare))
+    expect(git(repo, "rev-parse", "origin/main")).toBe(before)
+    expect((await post("/api/batch", { ...batch, pulls: [{ ...items[0], repoId: "other" }] })).status).toBe(400)
+    expect((await post(single, { pulls: items })).status).toBe(200)
+    await drainRepoLocks(15000)
+    expect(git(repo, "rev-parse", "HEAD")).toBe(tip)
   })
 
   it("POST /api/batch validates body and returns taskId", async () => {

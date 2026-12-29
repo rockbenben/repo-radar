@@ -7,7 +7,7 @@ import { gitEnvironment } from "./git-env"
 import { detectLanguage } from "./lang"
 import { mapLimit } from "./map-limit"
 import { readRepoMeta } from "./meta"
-import type { CommitInfo, CommitResult, DirtyCounts, DiscardResult, RemoteInfo, RepoDetail, RepoDiff, RepoStatus, StashActionResult, StashEntry } from "./types"
+import type { CommitInfo, CommitResult, DirtyCounts, DiscardResult, PullPreview, RemoteInfo, RepoDetail, RepoDiff, RepoStatus, StashActionResult, StashEntry } from "./types"
 import { shouldIgnorePath } from "./watch-filter"
 import { readWorktreeMarker, worktreeMarkers } from "./worktree-marker"
 
@@ -814,11 +814,6 @@ async function stashCount(path: string): Promise<number> {
 
 export type RepoAction = "fetch" | "pull" | "push"
 
-const ACTION_ARGS = {
-  fetch: ["fetch"],
-  pull: ["pull", "--ff-only"],
-}
-
 const ACTION_TIMEOUT_MS = 120_000
 
 const AUTO_PULL_ENV = { GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" }
@@ -843,6 +838,13 @@ export async function readAutoPullStatus(path: string, gitDir: string): Promise<
   ], undefined, AUTO_PULL_ENV)).stdout)
 }
 
+async function fetchTrackingBranch(path: string, remote: string, source: string, tracking: string, timeout: number) {
+  await runGit(path, [
+    "fetch", "--no-tags", "--no-prune", "--no-recurse-submodules", "--no-write-fetch-head",
+    "--refmap=", "--", remote, `+${source}:${tracking}`,
+  ], timeout, AUTO_PULL_ENV)
+}
+
 /** Update just the configured remote-tracking ref. This also works while the worktree is dirty. */
 export async function fetchRemoteUpstream(path: string, branch: string): Promise<string | null> {
   const branchRef = `refs/heads/${branch}`
@@ -852,10 +854,7 @@ export async function fetchRemoteUpstream(path: string, branch: string): Promise
   const [, upstream, remote, source] = splitLines(refs).find((line) => line.startsWith(`${branchRef}\t`))?.split("\t") ?? []
   if (!upstream?.startsWith("refs/remotes/") || !remote || remote === "." || !source?.startsWith("refs/heads/")) return null
 
-  await runGit(path, [
-    "fetch", "--no-tags", "--no-prune", "--no-recurse-submodules", "--no-write-fetch-head",
-    "--refmap=", "--", remote, `+${source}:${upstream}`,
-  ], AUTO_FETCH_TIMEOUT_MS, AUTO_PULL_ENV)
+  await fetchTrackingBranch(path, remote, source, upstream, AUTO_FETCH_TIMEOUT_MS)
   return upstream
 }
 
@@ -885,6 +884,57 @@ export async function fastForwardUpstream(
   return true
 }
 
+async function pullTarget(path: string) {
+  const marker = readWorktreeMarker(path)
+  if (!marker) return null
+  const refs = await runGit(path, [
+    "for-each-ref", "--format=%(HEAD)%09%(refname)%09%(objectname)%09%(upstream)%09%(upstream:remotename)%09%(upstream:remoteref)", "refs/heads/",
+  ])
+  const row = splitLines(refs).find(line => line.startsWith("*\trefs/heads/"))
+  if (!row) return null
+  const [, ref, localHead, tracking, remote, source] = row.split("\t")
+  if (!tracking?.startsWith("refs/remotes/") || !remote || remote === "." || !source?.startsWith("refs/heads/")) return null
+  const branch = ref.slice("refs/heads/".length)
+  const merges = await runGit(path, ["config", "--null", "--get-all", `branch.${branch}.merge`])
+  if (merges.stdout !== `${source}\0`) return null
+  const url = (await runGit(path, ["remote", "get-url", "--", remote])).stdout.replace(/\r?\n$/, "")
+  if (!url || /[\r\n]/.test(url)) return null
+  const key = JSON.stringify([path, marker, ref, localHead, tracking, remote, source, url])
+  return { branch, localHead, tracking, remote, source, key }
+}
+
+function pullRevision(key: string, head: string) {
+  const digest = createHash("sha256").update(key).update(head).digest("hex")
+  return `${digest}.${head}`
+}
+
+export async function previewPull(path: string, repoId: string): Promise<PullPreview> {
+  const target = await pullTarget(path)
+  if (target) {
+    const { branch, localHead, remote, source, key } = target
+    const refs = await runGit(path, ["ls-remote", "--refs", "--", remote, source], AUTO_FETCH_TIMEOUT_MS, AUTO_PULL_ENV)
+    const head = splitLines(refs).find(line => line.endsWith(`\t${source}`))?.split("\t")[0]
+    if (head && /^[a-f0-9]{40}([a-f0-9]{24})?$/.test(head)) {
+      return { repoId, branch, localHead, remote, destination: source.slice("refs/heads/".length), head, revision: pullRevision(key, head) }
+    }
+  }
+  return { repoId, error: "pullUnavailable" }
+}
+
+async function pullReviewed(path: string, revision: string) {
+  const target = await pullTarget(path).catch(() => null)
+  const head = revision.split(".")[1]
+  if (!target || !head || revision !== pullRevision(target.key, head)) throw new Error("pull.changed")
+  const { tracking, remote, source } = target
+  await fetchTrackingBranch(path, remote, source, tracking, ACTION_TIMEOUT_MS)
+  const fetched = await runGit(path, ["show-ref", "--verify", "--hash", tracking])
+  if (fetched.stdout.trim() !== head || (await pullTarget(path).catch(() => null))?.key !== target.key)
+    throw new Error("pull.changed")
+  return runGit(path, [
+    "-c", "submodule.recurse=false", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--", head,
+  ], ACTION_TIMEOUT_MS, AUTO_PULL_ENV)
+}
+
 export async function runRepoAction(path: string, action: RepoAction, revision?: string): Promise<{ ok: boolean; message: string }> {
   try {
     let r: GitResult
@@ -892,13 +942,17 @@ export async function runRepoAction(path: string, action: RepoAction, revision?:
       if (!revision) return { ok: false, message: "pushUnavailable" }
       const { pushReviewed } = await import("./commit-push")
       r = await pushReviewed(path, revision, ACTION_TIMEOUT_MS)
+    } else if (action === "pull") {
+      if (!revision) return { ok: false, message: "pullUnavailable" }
+      r = await pullReviewed(path, revision)
     } else {
-      r = await runGit(path, ACTION_ARGS[action], ACTION_TIMEOUT_MS)
+      r = await runGit(path, ["fetch"], ACTION_TIMEOUT_MS)
     }
     const lines = (`${r.stdout}\n${r.stderr}`).trim().split("\n")
     return { ok: true, message: lines[lines.length - 1] ?? "" }
   } catch (err) {
     const message = gitErrMessage(err)
+    if (action === "pull" && message === "pull.changed") return { ok: false, message: "pullChanged" }
     return { ok: false, message: action === "push" && message === "push.changed" ? "pushChanged" : message }
   }
 }

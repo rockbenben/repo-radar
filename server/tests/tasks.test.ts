@@ -2,15 +2,15 @@ import { setImmediate } from "node:timers/promises"
 import { afterAll, describe, expect, it } from "vitest"
 import { previewPush } from "../src/commit-push"
 import { withRepoTarget } from "../src/repo-target"
-import { getRepoStatus } from "../src/git"
+import { getRepoStatus, previewPull } from "../src/git"
 import { drainRepoLocks } from "../src/queue"
 import { startBatch, startExec, type BatchDeps } from "../src/tasks"
 import type { BatchProgress, RepoStatus } from "../src/types"
-import { cleanupFixtures, git, makeRepo, makeRepoWithUpstream } from "./fixtures"
+import { cleanupFixtures, git, makeBehindRepo, makeRepo, makeRepoWithUpstream } from "./fixtures"
 
 afterAll(cleanupFixtures)
 
-async function runBatchToEnd(action: "fetch" | "push", repos: RepoStatus[], extraIds: string[] = [], pushes?: Map<string, string>) {
+async function runBatchToEnd(action: "fetch" | "pull" | "push", repos: RepoStatus[], extraIds: string[] = [], revisions?: Map<string, string>) {
   const map = new Map(repos.map((r) => [r.id, r]))
   const events: BatchProgress[] = []
   let finish: () => void
@@ -25,7 +25,7 @@ async function runBatchToEnd(action: "fetch" | "push", repos: RepoStatus[], extr
       if (p.finished) finish()
     },
   }
-  const taskId = startBatch(action, [...map.keys(), ...extraIds], deps, "batch", pushes)
+  const taskId = startBatch(action, [...map.keys(), ...extraIds], deps, "batch", revisions)
   await done
   return { taskId, events }
 }
@@ -191,4 +191,31 @@ it("rechecks each approved commit under its repository lock and pushes only the 
   ]))
   expect(remote(changed)).toBe(before)
   expect(remote(unchanged)).toBe(git(unchanged.path, "rev-parse", "HEAD"))
+})
+
+it("skips a switched branch while the other queued pull fast-forwards to its reviewed tip", async () => {
+  const repos = await Promise.all([makeBehindRepo(), makeBehindRepo()].map(path => getRepoStatus(path)))
+  const revisions = new Map<string, string>()
+  for (const repo of repos) {
+    const preview = await withRepoTarget(repo, path => previewPull(path, repo.id))
+    if ("error" in preview) throw new Error(preview.error)
+    revisions.set(repo.id, preview.revision)
+  }
+  const [changed, unchanged] = repos
+  const before = git(changed.path, "rev-parse", "HEAD")
+  const expected = git(unchanged.path, "rev-parse", "origin/main")
+  let task!: ReturnType<typeof runBatchToEnd>
+  await withRepoTarget(changed, async path => {
+    task = runBatchToEnd("pull", repos, [], revisions)
+    await setImmediate()
+    git(path, "switch", "-qc", "other")
+    git(path, "branch", "--set-upstream-to=origin/main")
+  })
+  const { events } = await task
+  expect(events.at(-1)?.results).toEqual(expect.arrayContaining([
+    expect.objectContaining({ repoId: changed.id, ok: false, message: "pullChanged" }),
+    expect.objectContaining({ repoId: unchanged.id, ok: true }),
+  ]))
+  expect(git(changed.path, "rev-parse", "HEAD")).toBe(before)
+  expect(git(unchanged.path, "rev-parse", "HEAD")).toBe(expected)
 })

@@ -103,6 +103,10 @@ export type PushPreview =
   | { repoId: string; branch: string; head: string; remote: string; destination: string; revision: string }
   | { repoId: string; error: "pushUnavailable" }
 
+export type PullPreview =
+  | { repoId: string; branch: string; localHead: string; head: string; remote: string; destination: string; revision: string }
+  | { repoId: string; error: "pullUnavailable" }
+
 export interface BatchResultItem {
   repoId: string
   name: string

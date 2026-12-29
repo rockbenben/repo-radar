@@ -400,19 +400,22 @@ it("leaves an active settings form intact when the tray asks to open the palette
   }
 })
 
-function pushSetup(repos: RepoStatus[]) {
+function syncSetup(action: "push" | "pull", repos: RepoStatus[]) {
   const calls: { url: string; body: unknown }[] = []
-  const preview = { repoId: "r1", branch: "review", remote: "fork", destination: "topic", head: "abcd".repeat(10), revision: "reviewed" }
+  const preview = {
+    repoId: "r1", branch: "review", remote: "fork", destination: "topic", head: "abcd".repeat(10), revision: "reviewed",
+    localHead: action === "pull" ? "ef01".repeat(10) : undefined,
+  }
   stubFetch(repos)
   const fallback = fetch
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-    if (url === "/api/push-preview") {
+    if (url === `/api/${action}-preview`) {
       const { repoIds } = JSON.parse(String(init?.body)) as { repoIds: string[] }
-      return json({ items: repoIds.map(repoId => repoId === "r1" ? preview : { repoId, error: "pushUnavailable" }) })
+      return json({ items: repoIds.map(repoId => repoId === "r1" ? preview : { repoId, error: `${action}Unavailable` }) })
     }
-    if (url === "/api/batch" || url.endsWith("/push")) {
+    if (url === "/api/batch" || url.endsWith(`/${action}`)) {
       calls.push({ url, body: JSON.parse(String(init?.body)) })
-      return json({ taskId: "push-task" })
+      return json({ taskId: "sync-task" })
     }
     if (url.includes("/heatmap")) return json({ days: [] })
     if (url.endsWith("/index")) return json({ branch: "main", conflicted: [], unstaged: [], untracked: [], staged: [] })
@@ -423,46 +426,52 @@ function pushSetup(repos: RepoStatus[]) {
   return { calls, preview }
 }
 
-it("reviews live push destinations and sends only eligible targets from a mixed selection", async () => {
-  const { calls, preview } = pushSetup([repo({}), repo({ id: "r2", name: "empty", path: "D:/repos/empty" })])
+const syncCases = [
+  { action: "push", field: "pushes", title: "确认推送", label: /推\s*送/, confirm: "推送 1 个仓库", tip: "把本地提交推送到远程" },
+  { action: "pull", field: "pulls", title: "确认拉取", label: /拉\s*取/, confirm: "拉取 1 个仓库", tip: "只允许快进拉取，不创建合并提交" },
+] as const
+
+it.each(syncCases)("reviews live $action branches and sends only eligible targets from a mixed selection", async ({ action, field, title, label, confirm }) => {
+  const { calls, preview } = syncSetup(action, [repo({}), repo({ id: "r2", name: "empty", path: "D:/repos/empty" })])
   for (const name of ["demo", "empty"]) fireEvent.click(await screen.findByRole("checkbox", { name }))
   const actions = document.querySelector<HTMLElement>(".rr-batch-actions")!
-  fireEvent.click(within(actions).getByRole("button", { name: /推\s*送/ }))
-  const dialog = within((await screen.findByText("确认推送")).closest<HTMLElement>('[role="dialog"]')!)
+  fireEvent.click(within(actions).getByRole("button", { name: label }))
+  const dialog = within((await screen.findByText(title)).closest<HTMLElement>('[role="dialog"]')!)
   await dialog.findByText(preview.head)
-  expect(dialog.getByText("review")).toBeTruthy()
-  expect(dialog.getByText("fork/topic")).toBeTruthy()
+  if (action === "pull") expect(dialog.getByText("ef01".repeat(10))).toBeTruthy()
+  const branches = dialog.getAllByText(/^(review|fork\/topic)$/).map(node => node.textContent)
+  expect(branches).toEqual(action === "pull" ? ["fork/topic", "review"] : ["review", "fork/topic"])
   expect(dialog.getByText(/已跳过/)).toBeTruthy()
   act(() => FakeWebSocket.last!.onmessage!({ data: JSON.stringify({ type: "repo:updated", payload: { repo: repo({ branch: "switched" }) } }) }))
   expect(calls).toEqual([])
-  fireEvent.click(dialog.getByRole("button", { name: "推送 1 个仓库" }))
+  fireEvent.click(dialog.getByRole("button", { name: confirm }))
   await waitFor(() => expect(calls).toEqual([{ url: "/api/batch", body: {
-    action: "push", repoIds: ["r1"], pushes: [{ repoId: "r1", revision: "reviewed" }],
+    action, repoIds: ["r1"], [field]: [{ repoId: "r1", revision: "reviewed" }],
   } }]))
 })
 
-it("canceling a detail push does not start a task or show unknown status", async () => {
-  const { calls, preview } = pushSetup([repo({ ahead: 1, upstream: "origin/main" })])
+it.each(syncCases)("canceling a detail $action does not start a task or show unknown status", async ({ action, field, title, tip, confirm }) => {
+  const { calls, preview } = syncSetup(action, [repo({ ahead: action === "push" ? 1 : 0, behind: action === "pull" ? 1 : 0, upstream: "origin/main" })])
   fireEvent.click(await screen.findByRole("button", { name: "demo" }))
-  const push = await screen.findByTitle("把本地提交推送到远程")
-  fireEvent.click(push)
-  const dialog = within((await screen.findByText("确认推送")).closest<HTMLElement>('[role="dialog"]')!)
+  const button = await screen.findByTitle(tip)
+  fireEvent.click(button)
+  const dialog = within((await screen.findByText(title)).closest<HTMLElement>('[role="dialog"]')!)
   await dialog.findByText(preview.head)
   fireEvent.click(dialog.getByRole("button", { name: /取\s*消/ }))
   await waitFor(() => expect(document.querySelector(".rr-d-syncmsg")).toBeNull())
   expect(calls).toEqual([])
-  fireEvent.click(push)
-  fireEvent.click(await screen.findByRole("button", { name: "推送 1 个仓库" }))
-  await waitFor(() => expect(calls).toEqual([{ url: "/api/repos/r1/push", body: { pushes: [{ repoId: "r1", revision: "reviewed" }] } }]))
+  fireEvent.click(button)
+  fireEvent.click(await screen.findByRole("button", { name: confirm }))
+  await waitFor(() => expect(calls).toEqual([{ url: `/api/repos/r1/${action}`, body: { [field]: [{ repoId: "r1", revision: "reviewed" }] } }]))
   act(() => FakeWebSocket.last!.onmessage!({ data: JSON.stringify({ type: "batch:progress", payload: {
-    taskId: "push-task", action: "push", done: 1, total: 1, current: null, finished: true, scope: "single",
-    results: [{ repoId: "r1", name: "demo", ok: false, message: "pushChanged" }],
+    taskId: "sync-task", action, done: 1, total: 1, current: null, finished: true, scope: "single",
+    results: [{ repoId: "r1", name: "demo", ok: false, message: `${action}Changed` }],
   } }) }))
   expect(await screen.findByText(/请重新确认/, { selector: ".rr-d-syncmsg .d" })).toBeTruthy()
 })
 
 it("requires a retry after a failed dashboard push review and skips unavailable repositories", async () => {
-  const { calls } = pushSetup([repo({ id: "r2", ahead: 1, upstream: "origin/main" })])
+  const { calls } = syncSetup("push", [repo({ id: "r2", ahead: 1, upstream: "origin/main" })])
   const fallback = fetch
   let offline = true
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>

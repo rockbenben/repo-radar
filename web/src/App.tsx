@@ -7,7 +7,6 @@ import { CommandPalette } from "./components/CommandPalette"
 import { DetailPanel } from "./components/DetailPanel"
 import { LogView } from "./components/LogView"
 import { ProjectDialog } from "./components/ProjectDialog"
-import { usePushReview } from "./components/PushReview"
 import { RepoCard } from "./components/RepoCard"
 import { ScanConfigEditor } from "./components/ScanConfigEditor"
 import { ScopeMark } from "./components/ScopeMark"
@@ -16,6 +15,7 @@ import { ariaModifier, modifier, ShortcutHelp } from "./components/ShortcutHelp"
 import { StashView } from "./components/StashView"
 import { StatePanel } from "./components/StatePanel"
 import { StatsView } from "./components/StatsView"
+import { useSyncReview } from "./components/SyncReview"
 import { Welcome } from "./components/Welcome"
 import { WorklogExportStatusPanel } from "./components/WorklogExportStatus"
 import { WorklogView } from "./components/WorklogView"
@@ -129,7 +129,7 @@ export default function App({
     )
   }
   const [repos, setRepos] = useState<RepoStatus[]>([])
-  const [confirmPush, pushDialog] = usePushReview(repos)
+  const [confirmSync, syncDialog] = useSyncReview(repos)
   const [scanning, setScanning] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [filter, setFilter] = useState<FilterState>(() => ({
@@ -514,11 +514,10 @@ export default function App({
 
   async function runBatch(action: "fetch" | "pull" | "push", ids: string[]) {
     if (!ids.length) return false
-    const pushes = action === "push" ? await confirmPush(ids) : undefined
-    const repoIds = pushes?.map(push => push.repoId) ?? ids
-    if (!repoIds.length) return false
+    const plan = await confirmSync(action, ids)
+    if (!plan) return false
     try {
-      const response = await fetch("/api/batch", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ action, repoIds, pushes }) })
+      const response = await fetch("/api/batch", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ action, repoIds: plan.repoIds, ...plan.body }) })
       if (!response.ok) throw new Error()
       return true
     } catch {
@@ -529,11 +528,11 @@ export default function App({
 
   // 单仓库同步：起一个任务并等它真正跑完（靠 batch:progress WS 回执兑现），供弹窗就地显示「进行中 → ✓/✗」
   async function syncOne(id: string, action: "fetch" | "pull" | "push"): Promise<BatchResultItem | null | undefined> {
-    const pushes = action === "push" ? await confirmPush([id]) : undefined
-    if (pushes && !pushes.length) return
+    const plan = await confirmSync(action, [id])
+    if (!plan) return
     let res: Response
     try {
-      res = await fetch(`/api/repos/${id}/${action}`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ pushes }) })
+      res = await fetch(`/api/repos/${id}/${action}`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(plan.body) })
     } catch (err) {
       return { repoId: id, name: "", ok: false, message: String(err) }
     }
@@ -2032,7 +2031,7 @@ export default function App({
         />
       )}
 
-      {pushDialog}
+      {syncDialog}
       {helpOpen && <ShortcutHelp onClose={() => setHelpOpen(false)} />}
       <CommandPalette open={paletteOpen} repos={active} onClose={() => setPaletteOpen(false)} onOpen={openRepo} onCopyPath={copyPath} />
 
