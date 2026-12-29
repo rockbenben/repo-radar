@@ -4,6 +4,8 @@ import { defineConfig } from "vitest/config"
 // 放宽单测与钩子超时；真实用例通常 0.5–2s，30s 只是给满载时留足冗余。
 export default defineConfig({
   test: {
+    // Each file can spawn many real Git processes; bound worker fan-out before increasing timeouts.
+    maxWorkers: 2,
     testTimeout: 30_000,
     hookTimeout: 30_000,
   },
