@@ -16,7 +16,7 @@ const guard = `if test "$1" = prepared; then
     case "$ref" in
       HEAD|refs/heads/*)
         tree=$(git rev-parse --verify "$new^{tree}") || exit 1
-        if test "$tree" != "$RR_TREE"; then
+        if test "$tree" != "$RR_TREE" || ! git --no-optional-locks diff-index --cached --quiet --no-ext-diff --ignore-submodules=none "$RR_TREE" --; then
           echo "repo-radar: index.stale" >&2
           exit 1
         fi ;;
@@ -26,7 +26,7 @@ const guard = `if test "$1" = prepared; then
 fi
 `
 
-export async function commitSnapshot(path: string, message: string, tree: string, env: Record<string, string>, timeout: number, merge = false) {
+export async function commitSnapshot(path: string, message: string, tree: string, env: Record<string, string>, timeout: number, mode: "commit" | "autoMerge" | "finishMerge") {
   const { stdout } = await runGit(path, ["rev-parse", "--git-path", "hooks"])
   const original = resolve(path, stdout.replace(/\r?\n$/, ""))
   const active = await Promise.all(hooks.map(async name => {
@@ -39,13 +39,13 @@ export async function commitSnapshot(path: string, message: string, tree: string
     }
   }))
   const args = ["commit", "-m", message]
-  if (!merge && !active.some(name => name && name !== "pre-merge-commit")) return runGit(path, args, timeout, env)
+  if (mode === "commit" && !active.some(name => name && name !== "pre-merge-commit")) return runGit(path, args, timeout, env)
   const dir = dirname(env.GIT_INDEX_FILE)
   const proxy = join(dir, "hooks")
   await mkdir(proxy)
   for (const name of hooks) {
     const check = name === "reference-transaction" ? guard : ""
-    const originalName = merge && name === "pre-commit" && active.includes("pre-merge-commit") ? "pre-merge-commit" : name
+    const originalName = mode === "autoMerge" && name === "pre-commit" && active.includes("pre-merge-commit") ? "pre-merge-commit" : name
     const forward = active.includes(originalName) ? `exec "$RR_HOOKS/${originalName}" "$@"\n` : "exit 0\n"
     if (check || active.includes(originalName)) await writeFile(join(proxy, name), header + check + forward, { mode: 0o755 })
   }

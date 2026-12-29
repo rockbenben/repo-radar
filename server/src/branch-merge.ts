@@ -73,7 +73,7 @@ export async function mergeBranch(path: string, body: Record<string, unknown>): 
         await withSnapshot(path, "commit", "staged", async (state, env, tree) => {
           if (!tree || tree !== body.tree || state.head !== head || state.branch !== target ||
               (await readFile(marker, "utf8")).trim() !== tip) throw new Error("merge.changed")
-          await commitSnapshot(path, `Merge branch '${source}' into ${target}`, tree, { ...env, ...mergeEnv }, 120_000, true)
+          await commitSnapshot(path, `Merge branch '${source}' into ${target}`, tree, { ...env, ...mergeEnv }, 120_000, "autoMerge")
         })
         return { ok: true, message: "merge.committed" }
       } catch {

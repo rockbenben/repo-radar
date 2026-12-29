@@ -83,6 +83,7 @@ export function DetailPanel({
   const [mergeBusy, setMergeBusy] = useState(false)
   const [mergeTarget, setMergeTarget] = useState<MergeTarget | null>(null)
   const [mergeError, setMergeError] = useState("")
+  const mergeWarning = mergeError === "merge.changed" || mergeError === "index.stale"
   const [scope, setScope] = useState<"staged" | "all" | null>(null)
   const conflicts = index?.conflicted.length ?? repo.dirty.conflicted
   const merging = !!index?.merging
@@ -137,6 +138,7 @@ export function DetailPanel({
       if (!conflicts && !d.revision) throw new Error(t("index.stale"))
       setDiff(d)
       setPreviewRevision(d.revision)
+      if (merging && diffStaged && mergeError === "index.stale") setMergeError("")
     } catch (err) {
       if (seq === diffReq.current) setDiff({ error: err instanceof Error ? err.message : String(err) })
     }
@@ -198,7 +200,10 @@ export function DetailPanel({
         setPushToo(false)
         closeDiff()
       } else {
-        if (data.message === "index.stale") closeDiff()
+        if (data.message === "index.stale") {
+          closeDiff()
+          if (merging) setMergeError("index.stale")
+        }
         const reason = data.message === "index.stale" ? t("index.stale") : data.detail ?? data.message
         message.error(`${t("msg.commitFail")}: ${reason}`)
         onLog(false, t("msg.commitFailLog", { name: repo.name, msg: reason }))
@@ -639,7 +644,7 @@ export function DetailPanel({
             onMerge={index?.head ? confirmMerge : undefined}
             onCreate={() => setNewBranchOpen(true)} onPrune={confirmPrune} />
         )}
-        {branchesOpen && mergeError && mergeError !== "merge.changed" &&
+        {branchesOpen && mergeError && !mergeWarning &&
           <div role="alert" className="rr-merge-status">{t(mergeError)}</div>}
         {(indexCount > 0 || merging || indexResult.status === "error") && (
           <section className="rr-working-tree">
@@ -653,7 +658,7 @@ export function DetailPanel({
             </div>
             {indexResult.status === "loading" && <StatePanel compact kind="loading" title={t("common.loading")} />}
             {indexResult.status === "error" && <StatePanel compact kind="error" title={t("detail.readFail", { err: indexResult.error })} />}
-            {merging && !conflicts && (mergeError === "merge.changed"
+            {merging && !conflicts && (mergeWarning
               ? <div role="alert" className="rr-merge-status">{t(mergeError)}</div>
               : <div role="status" className="rr-merge-status">{t("merge.pending")}</div>)}
             {index && <IndexPanel index={index} busy={writing} pending={indexWrite} onChange={updateIndex}

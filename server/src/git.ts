@@ -976,7 +976,7 @@ export async function commitRepo(
         throw new Error("index.stale")
       }
       const { commitSnapshot } = await import("./commit-guard")
-      await commitSnapshot(path, message, tree, env, COMMIT_TIMEOUT_MS)
+      await commitSnapshot(path, message, tree, env, COMMIT_TIMEOUT_MS, state.merging ? "finishMerge" : "commit")
     })
   } catch (err) {
     const detail = gitErrMessage(err)

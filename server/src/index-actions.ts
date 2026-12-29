@@ -1,28 +1,27 @@
 import { createHash } from "node:crypto"
-import { copyFile, lstat, mkdir, mkdtemp, open, rename, rm } from "node:fs/promises"
+import { copyFile, mkdir, mkdtemp, open, readFile, rename, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { GitError, readWorktree, runGit } from "./git"
 import type { IndexState } from "./types"
 
-async function mergeActive(gitDir: string): Promise<boolean> {
+async function readMergeHead(gitDir: string): Promise<string | null> {
   try {
-    await lstat(join(gitDir, "MERGE_HEAD"))
-    return true
+    return await readFile(join(gitDir, "MERGE_HEAD"), "utf8")
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null
     throw err
   }
 }
 
 async function readStatus(path: string, gitDir: string): Promise<IndexState> {
-  const [{ stdout }, merging] = await Promise.all([
+  const [{ stdout }, mergeHead] = await Promise.all([
     runGit(path, ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--no-renames", "-z", "--untracked-files=all"]),
-    mergeActive(gitDir),
+    readMergeHead(gitDir),
   ])
   const state: IndexState = {
     revision: "",
-    staged: [], unstaged: [], untracked: [], conflicted: [], merging, head: null, branch: null,
+    staged: [], unstaged: [], untracked: [], conflicted: [], merging: mergeHead !== null, head: null, branch: null,
   }
   const index = createHash("sha256")
   const worktree = createHash("sha256")
@@ -50,7 +49,7 @@ async function readStatus(path: string, gitDir: string): Promise<IndexState> {
       if (record[3] !== ".") state.unstaged.push(file)
     }
   }
-  index.update(JSON.stringify([state.branch, state.head, merging]))
+  index.update(JSON.stringify([state.branch, state.head, mergeHead]))
   state.revision = `${index.digest("hex")}.${worktree.digest("hex")}`
   return state
 }

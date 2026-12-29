@@ -465,6 +465,37 @@ it("冲突解决前阻止快捷提交，标记解决后只提交合并暂存区"
   ]))
 })
 
+it("手动完成合并被拦截后保留说明，重新预览再提交最新的暂存区版本", async () => {
+  const posts: unknown[] = []
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      posts.push(JSON.parse(String(init.body)))
+      return Response.json(posts.length === 1 ? { ok: false, message: "index.stale" } : { ok: true, code: "committed" })
+    }
+    if (url.endsWith("/index")) return Response.json({ ...emptyIndex, merging: posts.length < 2, staged: ["a.ts"] })
+    if (url.endsWith("/diff?scope=staged")) return Response.json({
+      diff: posts.length ? "+revised" : "+resolved", untracked: [], revision: posts.length ? "second" : "first",
+    })
+    return Response.json({ branches: [], remoteBranches: [], recentCommits: [], stashes: [], days: [] })
+  }))
+  render(panel(stub({ ...dirty(0), staged: 1 })))
+  await screen.findByText(/合并中，检查暂存区/)
+  fireEvent.click(screen.getByText("查看 diff"))
+  await screen.findByText("+resolved")
+  fireEvent.change(screen.getByLabelText(/提交信息/), { target: { value: "Merge auth" } })
+  fireEvent.click(screen.getByRole("button", { name: /完成合并/ }))
+  await screen.findByText(/仓库状态已变化/, { selector: '[role="alert"]' })
+  expect(screen.queryByText("+resolved")).toBeNull()
+  expect(screen.getByDisplayValue("Merge auth")).toBeTruthy()
+  fireEvent.click(screen.getByText("查看 diff"))
+  await screen.findByText("+revised")
+  expect(screen.queryByText(/仓库状态已变化/, { selector: '[role="alert"]' })).toBeNull()
+  fireEvent.keyDown(screen.getByDisplayValue("Merge auth"), { key: "Enter", ctrlKey: true })
+  const payload = { message: "Merge auth", scope: "staged", branch: "main", head: "aaa", push: false }
+  await waitFor(() => expect(posts).toEqual([{ ...payload, revision: "first" }, { ...payload, revision: "second" }]))
+  await waitFor(() => expect(screen.queryByDisplayValue("Merge auth")).toBeNull())
+})
+
 it("暂存区预览缺少版本时禁止提交，重试并收起后仍提交预览的版本", async () => {
   let retry = false
   const posts: unknown[] = []
