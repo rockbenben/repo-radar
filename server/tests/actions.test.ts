@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
 import { previewPush } from "../src/commit-push"
+import { previewFetch } from "../src/fetch"
 import { getRepoStatus, previewPull, runRepoAction } from "../src/git"
 import { cleanupFixtures, git, makeBehindRepo, makeRepo, makeRepoWithUpstream } from "./fixtures"
 
@@ -9,8 +10,13 @@ afterAll(cleanupFixtures)
 
 describe("runRepoAction", () => {
   it("fetch succeeds on a repo with upstream", async () => {
-    const r = await runRepoAction(makeRepoWithUpstream(), "fetch")
-    expect(r.ok).toBe(true)
+    const repo = makeBehindRepo()
+    const tip = git(repo, "rev-parse", "origin/main")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    const preview = await previewFetch(repo, "test")
+    if ("error" in preview) throw new Error(preview.error)
+    expect(await runRepoAction(repo, "fetch", preview.revision)).toMatchObject({ ok: true })
+    expect(git(repo, "rev-parse", "origin/main")).toBe(tip)
   })
 
   it("push clears ahead count", async () => {

@@ -400,18 +400,25 @@ it("leaves an active settings form intact when the tray asks to open the palette
   }
 })
 
-function syncSetup(action: "push" | "pull", repos: RepoStatus[]) {
+function syncSetup(action: "fetch" | "push" | "pull", repos: RepoStatus[]) {
   const calls: { url: string; body: unknown }[] = []
   const preview = {
     repoId: "r1", branch: "review", remote: "fork", destination: "topic", head: "abcd".repeat(10), revision: "reviewed",
     localHead: action === "pull" ? "ef01".repeat(10) : undefined,
   }
+  const target = action === "fetch" ? {
+    repoId: preview.repoId, remote: preview.remote, revision: preview.revision,
+    refs: [
+      { source: "main", tracking: "mirror/release", head: preview.head },
+      { source: "topic", tracking: "mirror/topic", head: "4567".repeat(10) },
+    ],
+  } : preview
   stubFetch(repos)
   const fallback = fetch
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     if (url === `/api/${action}-preview`) {
       const { repoIds } = JSON.parse(String(init?.body)) as { repoIds: string[] }
-      return json({ items: repoIds.map(repoId => repoId === "r1" ? preview : { repoId, error: `${action}Unavailable` }) })
+      return json({ items: repoIds.map(repoId => repoId === "r1" ? target : { repoId, error: `${action}Unavailable` }) })
     }
     if (url === "/api/batch" || url.endsWith(`/${action}`)) {
       calls.push({ url, body: JSON.parse(String(init?.body)) })
@@ -427,6 +434,7 @@ function syncSetup(action: "push" | "pull", repos: RepoStatus[]) {
 }
 
 const syncCases = [
+  { action: "fetch", field: "fetches", title: "确认获取", label: /获\s*取/, confirm: "获取 1 个仓库", tip: "只下载远程更新，不动当前分支" },
   { action: "push", field: "pushes", title: "确认推送", label: /推\s*送/, confirm: "推送 1 个仓库", tip: "把本地提交推送到远程" },
   { action: "pull", field: "pulls", title: "确认拉取", label: /拉\s*取/, confirm: "拉取 1 个仓库", tip: "只允许快进拉取，不创建合并提交" },
 ] as const
@@ -439,8 +447,15 @@ it.each(syncCases)("reviews live $action branches and sends only eligible target
   const dialog = within((await screen.findByText(title)).closest<HTMLElement>('[role="dialog"]')!)
   await dialog.findByText(preview.head)
   if (action === "pull") expect(dialog.getByText("ef01".repeat(10))).toBeTruthy()
-  const branches = dialog.getAllByText(/^(review|fork\/topic)$/).map(node => node.textContent)
-  expect(branches).toEqual(action === "pull" ? ["fork/topic", "review"] : ["review", "fork/topic"])
+  if (action === "fetch") {
+    expect(dialog.getByText("fork")).toBeTruthy()
+    const branches = dialog.getAllByText(/^(main|topic|mirror\/.+)$/).map(node => node.textContent)
+    expect(branches).toEqual(["main", "mirror/release", "topic", "mirror/topic"])
+    expect(dialog.getByText("4567".repeat(10))).toBeTruthy()
+  } else {
+    const branches = dialog.getAllByText(/^(review|fork\/topic)$/).map(node => node.textContent)
+    expect(branches).toEqual(action === "pull" ? ["fork/topic", "review"] : ["review", "fork/topic"])
+  }
   expect(dialog.getByText(/已跳过/)).toBeTruthy()
   act(() => FakeWebSocket.last!.onmessage!({ data: JSON.stringify({ type: "repo:updated", payload: { repo: repo({ branch: "switched" }) } }) }))
   expect(calls).toEqual([])

@@ -80,10 +80,15 @@ export function runGit(cwd: string, args: string[], timeoutMs?: number, extraEnv
   return runGitWithOptions(cwd, args, { timeoutMs, extraEnv })
 }
 
+export function runGitWithInput(cwd: string, args: string[], input: string, timeoutMs: number, extraEnv?: Record<string, string>) {
+  return runGitWithOptions(cwd, args, { input, timeoutMs, extraEnv })
+}
+
 function runGitWithOptions(
   cwd: string,
   args: string[],
-  { timeoutMs = DEFAULT_TIMEOUT_MS, extraEnv, maxOutputChars = Infinity }: {
+  { timeoutMs = DEFAULT_TIMEOUT_MS, extraEnv, maxOutputChars = Infinity, input }: {
+    input?: string
     timeoutMs?: number
     extraEnv?: Record<string, string>
     maxOutputChars?: number
@@ -91,6 +96,10 @@ function runGitWithOptions(
 ): Promise<GitCapture> {
   return new Promise((resolve, reject) => {
     const child = spawn("git", args, { cwd, windowsHide: true, env: gitEnvironment(extraEnv) })
+    if (input !== undefined) {
+      child.stdin.on("error", () => {})
+      child.stdin.end(input)
+    }
     let stdout = ""
     let stderr = ""
     let stdoutTruncated = false
@@ -848,18 +857,13 @@ async function fetchTrackingBranch(path: string, remote: string, source: string,
 type CheckedPull = Extract<PullPreview, { revision: string }>
 
 /** Update just the configured remote-tracking ref. This also works while the worktree is dirty. */
-export async function fetchRemoteUpstream(path: string, branch: string, review?: CheckedPull): Promise<string | null> {
-  if (review) return review.branch === branch ? fetchReviewed(path, review.head, review.revision, AUTO_FETCH_TIMEOUT_MS) : null
-
-  const branchRef = `refs/heads/${branch}`
-  const refs = await runGit(path, [
-    "for-each-ref", "--format=%(refname)%09%(upstream)%09%(upstream:remotename)%09%(upstream:remoteref)", "--", branchRef,
-  ])
-  const [, upstream, remote, source] = splitLines(refs).find((line) => line.startsWith(`${branchRef}\t`))?.split("\t") ?? []
-  if (!upstream?.startsWith("refs/remotes/") || !remote || remote === "." || !source?.startsWith("refs/heads/")) return null
-
-  await fetchTrackingBranch(path, remote, source, upstream, AUTO_FETCH_TIMEOUT_MS)
-  return upstream
+export async function fetchRemoteUpstream(path: string, branch: string, review?: CheckedPull, expected?: string): Promise<string | null> {
+  if (review) {
+    const target = await pullTarget(path).catch(() => null)
+    if (!target || target.branch !== branch || review.revision !== pullRevision(target.key, review.head)) return null
+  }
+  const { fetchUpstream } = await import("./fetch")
+  return fetchUpstream(path, branch, AUTO_FETCH_TIMEOUT_MS, expected)
 }
 
 export async function fastForwardUpstream(
@@ -957,7 +961,9 @@ export async function runRepoAction(path: string, action: RepoAction, revision?:
       if (!revision) return { ok: false, message: "pullUnavailable" }
       r = await pullReviewed(path, revision)
     } else {
-      r = await runGit(path, ["fetch"], ACTION_TIMEOUT_MS)
+      if (!revision) return { ok: false, message: "fetchUnavailable" }
+      const { runReviewedFetch } = await import("./fetch")
+      return runReviewedFetch(path, revision, ACTION_TIMEOUT_MS)
     }
     const lines = (`${r.stdout}\n${r.stderr}`).trim().split("\n")
     return { ok: true, message: lines[lines.length - 1] ?? "" }

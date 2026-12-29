@@ -1,6 +1,7 @@
 import { setImmediate } from "node:timers/promises"
 import { afterAll, describe, expect, it } from "vitest"
 import { previewPush } from "../src/commit-push"
+import { previewFetch } from "../src/fetch"
 import { withRepoTarget } from "../src/repo-target"
 import { getRepoStatus, previewPull } from "../src/git"
 import { drainRepoLocks } from "../src/queue"
@@ -9,6 +10,16 @@ import type { BatchProgress, RepoStatus } from "../src/types"
 import { cleanupFixtures, git, makeBehindRepo, makeRepo, makeRepoWithUpstream } from "./fixtures"
 
 afterAll(cleanupFixtures)
+
+async function fetchRevisions(repos: RepoStatus[]) {
+  const revisions = new Map<string, string>()
+  for (const repo of repos) {
+    const preview = await withRepoTarget(repo, path => previewFetch(path, repo.id))
+    if ("error" in preview) throw new Error(preview.error)
+    revisions.set(repo.id, preview.revision)
+  }
+  return revisions
+}
 
 async function runBatchToEnd(action: "fetch" | "pull" | "push", repos: RepoStatus[], extraIds: string[] = [], revisions?: Map<string, string>) {
   const map = new Map(repos.map((r) => [r.id, r]))
@@ -33,12 +44,37 @@ async function runBatchToEnd(action: "fetch" | "pull" | "push", repos: RepoStatu
 describe("startBatch", () => {
   it("processes repos, reports progress and finishes", async () => {
     const repos = await Promise.all([makeRepoWithUpstream(), makeRepoWithUpstream()].map((path) => getRepoStatus(path)))
-    const { taskId, events } = await runBatchToEnd("fetch", repos)
+    const { taskId, events } = await runBatchToEnd("fetch", repos, [], await fetchRevisions(repos))
     expect(taskId).toMatch(/^batch-/)
     const last = events[events.length - 1]
     expect(last.finished).toBe(true)
     expect(last.done).toBe(2)
     expect(last.results.every((r) => r.ok)).toBe(true)
+  })
+
+  it("skips a queued fetch when the refspec changes and updates the other repository", async () => {
+    const repos = await Promise.all([makeBehindRepo(), makeBehindRepo()].map(path => {
+      git(path, "update-ref", "refs/remotes/origin/main", "HEAD")
+      return getRepoStatus(path)
+    }))
+    const [changed, unchanged] = repos
+    const before = git(changed.path, "show-ref")
+    const bare = git(unchanged.path, "remote", "get-url", "origin").trim()
+    const tip = git(bare, "rev-parse", "main")
+    const revisions = await fetchRevisions(repos)
+    let task!: ReturnType<typeof runBatchToEnd>
+    await withRepoTarget(changed, async path => {
+      task = runBatchToEnd("fetch", repos, [], revisions)
+      await setImmediate()
+      git(path, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/unreviewed")
+    })
+    const { events } = await task
+    expect(events.at(-1)?.results).toEqual(expect.arrayContaining([
+      expect.objectContaining({ repoId: changed.id, ok: false, message: "fetchChanged" }),
+      expect.objectContaining({ repoId: unchanged.id, ok: true }),
+    ]))
+    expect(git(changed.path, "show-ref")).toBe(before)
+    expect(git(unchanged.path, "rev-parse", "origin/main")).toBe(tip)
   })
 
   // 退出排空必须等到整批结束。批量在「跑完一个仓库的 git、放锁、还没取下一把锁」之间有一段
@@ -72,7 +108,7 @@ describe("startBatch", () => {
         if (p.finished) { batchFinished = true; finish() }
       },
     }
-    startBatch("fetch", [repo.id], deps)
+    startBatch("fetch", [repo.id], deps, "batch", await fetchRevisions([repo]))
     await done
     await new Promise((r) => setTimeout(r, 20)) // 让 drain 的续体跑完
     expect(verdict).toEqual({ drained: true, finishedWhenDrainReturned: true })
@@ -111,7 +147,7 @@ describe("startBatch", () => {
         if (p.finished) finish()
       },
     }
-    startBatch("fetch", [repo.id], deps)
+    startBatch("fetch", [repo.id], deps, "batch", await fetchRevisions([repo]))
     await done
     const last = events[events.length - 1]
     expect(last.finished).toBe(true)

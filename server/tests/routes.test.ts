@@ -7,7 +7,7 @@ import { DEFAULT_PORT } from "../src/port"
 import { drainRepoLocks, pendingRepoOps } from "../src/queue"
 import { createApi } from "../src/routes"
 import { RepoStore } from "../src/store"
-import type { IndexState, PullPreview, PushPreview, RepoDiff } from "../src/types"
+import type { FetchPreview, IndexState, PullPreview, PushPreview, RepoDiff } from "../src/types"
 import { cleanupFixtures, git, makeBehindRepo, makeRepo, makeRepoWithUpstream } from "./fixtures"
 
 afterAll(cleanupFixtures)
@@ -602,16 +602,49 @@ describe("api", () => {
     }
   })
 
-  it("POST /api/repos/:id/fetch returns a taskId; 404 for unknown id", async () => {
-    const t = setup()
-    await t.store.refreshAll()
-    const id = t.store.list()[0].id
-    const ok = await t.app.request(`/api/repos/${id}/fetch`, { method: "POST" })
-    expect(ok.status).toBe(200)
+  it("requires matching fetch confirmations and updates only the reviewed tracking branch", async () => {
+    const repo = makeBehindRepo()
+    const bare = git(repo, "remote", "get-url", "origin").trim()
+    const tip = git(bare, "rev-parse", "main").trim()
+    const before = git(repo, "rev-parse", "HEAD").trim()
+    git(bare, "branch", "unmapped", "main")
+    git(repo, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/reviewed")
+    const config = { ...structuredClone(DEFAULT_CONFIG), manualRepos: [repo] }
+    const store = new RepoStore(() => config)
+    await store.refreshAll()
+    const id = store.list()[0].id
+    const app = createApi(store, join(repo, ".git", "test.json"))
+    const post = (url: string, data: object) => app.request(url, { method: "POST", body: JSON.stringify(data) })
+    const single = `/api/repos/${id}/fetch`
+    const batch = { action: "fetch", repoIds: [id] }
+    expect((await post("/api/repos/nope/fetch", {})).status).toBe(404)
+    expect((await post(single, {})).status).toBe(400)
+    expect((await post("/api/batch", batch)).status).toBe(400)
+    const preview = async () => {
+      const res = await post("/api/fetch-preview", { repoIds: [id, "missing"] })
+      const { items } = await res.json() as { items: FetchPreview[] }
+      expect(items[1]).toEqual({ repoId: "missing", error: "fetchUnavailable" })
+      expect(JSON.stringify(items)).not.toContain(basename(bare))
+      expect(items[0]).toMatchObject({ remote: "origin", refs: [{ source: "main", tracking: "origin/reviewed", head: tip }] })
+      if ("error" in items[0]) throw new Error(items[0].error)
+      return [{ repoId: id, revision: items[0].revision }]
+    }
+    const refs = git(repo, "show-ref")
+    const fetches = await preview()
+    expect(git(repo, "show-ref")).toBe(refs)
+    expect((await post(single, { fetches: [{ ...fetches[0], repoId: "other" }] })).status).toBe(400)
+    expect((await post("/api/batch", { ...batch, repoIds: [id, "other"], fetches })).status).toBe(400)
+    git(repo, "remote", "set-url", "origin", bare + "/.")
+    expect((await post(single, { fetches })).status).toBe(200)
+    expect((await post("/api/batch", { ...batch, fetches })).status).toBe(200)
+    expect(await drainRepoLocks(15000)).toBe(true)
+    expect(git(repo, "show-ref")).toBe(refs)
+    const ok = await post(single, { fetches: await preview() })
     expect(((await ok.json()) as { taskId: string }).taskId).toMatch(/^batch-/)
-    const missing = await t.app.request("/api/repos/nope/fetch", { method: "POST" })
-    expect(missing.status).toBe(404)
-    t.cleanup()
+    expect(await drainRepoLocks(15000)).toBe(true)
+    expect(git(repo, "rev-parse", "origin/reviewed").trim()).toBe(tip)
+    expect(git(repo, "branch", "-r", "--list", "origin/unmapped")).toBe("")
+    expect(git(repo, "rev-parse", "HEAD").trim()).toBe(before)
   })
 
   it("POST /api/repos/:id/<malformed action> returns 404 and runs nothing", async () => {
@@ -683,8 +716,10 @@ describe("api", () => {
     expect(git(repo, "rev-parse", "HEAD")).toBe(tip)
   })
 
-  it("POST /api/batch validates body and returns taskId", async () => {
+  it("POST /api/batch rejects invalid actions and returns a taskId for a reviewed fetch", async () => {
     const t = setup()
+    const remote = makeRepo({ commits: 2 })
+    git(t.repo, "remote", "add", "origin", remote)
     await t.store.refreshAll()
     const bad = await t.app.request("/api/batch", {
       method: "POST",
@@ -692,12 +727,18 @@ describe("api", () => {
       body: JSON.stringify({ action: "reset", repoIds: [] }),
     })
     expect(bad.status).toBe(400)
+    const repoIds = [t.store.list()[0].id]
+    const preview = await t.app.request("/api/fetch-preview", { method: "POST", body: JSON.stringify({ repoIds }) })
+    const { items: fetches } = await preview.json() as { items: FetchPreview[] }
     const ok = await t.app.request("/api/batch", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "fetch", repoIds: [t.store.list()[0].id] }),
+      body: JSON.stringify({ action: "fetch", repoIds, fetches }),
     })
     expect(ok.status).toBe(200)
+    expect(((await ok.json()) as { taskId: string }).taskId).toMatch(/^batch-/)
+    expect(await drainRepoLocks(15000)).toBe(true)
+    expect(git(t.repo, "rev-parse", "origin/main")).toBe(git(remote, "rev-parse", "main"))
     t.cleanup()
   })
 

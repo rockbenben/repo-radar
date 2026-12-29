@@ -6,6 +6,7 @@ import { createAutomation } from "./automation"
 import { type Config, DEFAULT_CONFIG, loadConfig, saveConfig } from "./config"
 import { DescCache } from "./desc-cache"
 import { WsHub } from "./events"
+import { fetchConfig } from "./fetch"
 import { fastForwardUpstream, fetchRemoteUpstream, previewPull } from "./git"
 import { getGithubDescription, getGithubInbox, ghAvailable, ghLoggedIn, githubRemoteUrl, githubSlug } from "./github"
 import { InboxCache } from "./inbox-cache"
@@ -545,6 +546,9 @@ export function createBackend(options: BackendOptions): Backend {
         const { branch } = repo
         if (stopped !== null || branch === null) return
         try {
+          if (readWorktreeMarker(repo.path) !== worktreeMarkers.get(repo)) return
+          const checked = await fetchConfig(repo.path)
+          if (!checked) return
           await withRepoTarget(repo, async (path, gitDir) => {
             const action = () => stopped === null && store.get(repo.id)?.path === repo.path &&
                 readWorktreeMarker(path) === worktreeMarkers.get(repo)
@@ -552,12 +556,14 @@ export function createBackend(options: BackendOptions): Backend {
               : null
             const planned = action()
             if (planned === null) return
-            const preview = planned === "pull" ? await previewPull(path, repo.id) : null
-            const review = preview && "revision" in preview ? preview : undefined
-            if (preview && !action()) return
-            const upstream = await fetchRemoteUpstream(path, branch, review)
-            if (!upstream && !review) return
             try {
+              if (checked.branch !== branch || checked.tracking !== repo.upstream ||
+                !repo.remotes.some(r => r.name === checked.remote && r.url === checked.url)) return
+              if (planned === "pull" && (await fetchConfig(path))?.key !== checked.key) return
+              const preview = planned === "pull" ? await previewPull(path, repo.id) : null
+              const review = preview && "revision" in preview ? preview : undefined
+              if (preview && !action()) return
+              const upstream = await fetchRemoteUpstream(path, branch, review, checked.key)
               if (review && upstream && await fastForwardUpstream(path, gitDir, repo, upstream, review, () => action() === "pull")) {
                 evictRepoStats(repo.id)
               }

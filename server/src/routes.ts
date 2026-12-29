@@ -4,6 +4,7 @@ import { previewPush } from "./commit-push"
 import { type Config, checkMinutes, INVALID_WORKLOG_EXPORT_PATH, loadConfig, mergeConfig, saveConfig, validateConfigPatch } from "./config"
 import { readConflict, saveConflict } from "./conflict-file"
 import { WsHub } from "./events"
+import { previewFetch } from "./fetch"
 import { commitRepo, createBranch, createStash, deleteBranches, discardChanges, dropStashes, getMergedMainBranches, getRepoDetail, getRepoDiff, listStashes, previewPull, type RepoAction, recentCommitDiff, repoId, stashAction, stashDiff, switchBranch } from "./git"
 import { getGithubStatus, githubRemoteUrl, githubSlug } from "./github"
 import { changeIndex, readIndex } from "./index-actions"
@@ -20,7 +21,7 @@ import { cloneRepo, createProject } from "./scaffold"
 import { aggregateHeatmap, buildActivity } from "./stats"
 import { deriveGroup, type RepoStore } from "./store"
 import { type BatchDeps, startBatch, startExec } from "./tasks"
-import type { ActivityResponse, DiffPreview, HeatmapResponse, PullPreview, PushPreview, RepoMutation, RepoStatus, ScanStatus, StashesResponse, TaskStarted, WorklogExportStatus } from "./types"
+import type { ActivityResponse, DiffPreview, FetchPreview, HeatmapResponse, PullPreview, PushPreview, RepoMutation, RepoStatus, ScanStatus, StashesResponse, TaskStarted, WorklogExportStatus } from "./types"
 import { queryWorklog } from "./worklog"
 import type { WorklogIndex } from "./worklog-index"
 
@@ -75,10 +76,12 @@ export interface ApiExtras {
 }
 
 const ACTIONS = new Set<string>(["fetch", "pull", "push"])
+const confirmationField = { fetch: "fetches", pull: "pulls", push: "pushes" } as const
 
 function confirmedRevisions(action: string, ids: string[], input: unknown) {
   if (!Array.isArray(input) || input.length !== ids.length) return
-  const pattern = action === "pull" ? /^[a-f0-9]{64}\.[a-f0-9]{40}([a-f0-9]{24})?$/ : /^[a-f0-9]{64}$/
+  const pattern = action === "pull" ? /^[a-f0-9]{64}\.[a-f0-9]{40}([a-f0-9]{24})?$/
+    : action === "fetch" ? /^[a-f0-9]{64}\.[a-f0-9]{64}$/ : /^[a-f0-9]{64}$/
   const revisions = new Map<string, string>()
   for (const item of input) {
     if (typeof item?.repoId !== "string" || typeof item.revision !== "string" || !pattern.test(item.revision)) return
@@ -810,7 +813,7 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
     return c.json(updated ?? { ok: true })
   })
 
-  for (const [action, preview] of [["push", previewPush], ["pull", previewPull]] as const) {
+  for (const [action, preview] of [["fetch", previewFetch], ["push", previewPush], ["pull", previewPull]] as const) {
     app.post(`/api/${action}-preview`, async (c) => {
       const ids = (await jsonBody(c))?.repoIds
       if (!Array.isArray(ids) || !ids.length || !ids.every(id => typeof id === "string") || new Set(ids).size !== ids.length)
@@ -818,9 +821,9 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
       c.header("Cache-Control", "no-store")
       const items = await mapLimit(ids, 4, async repoId => {
         const repo = store.get(repoId)
-        const unavailable: PushPreview | PullPreview = { repoId, error: action === "pull" ? "pullUnavailable" : "pushUnavailable" }
+        const unavailable: FetchPreview | PushPreview | PullPreview = { repoId, error: `${action}Unavailable` }
         if (!repo) return unavailable
-        return withRepoTarget<PushPreview | PullPreview>(repo, path => preview(path, repoId)).catch(() => unavailable)
+        return withRepoTarget<FetchPreview | PushPreview | PullPreview>(repo, path => preview(path, repoId)).catch(() => unavailable)
       })
       return c.json({ items })
     })
@@ -833,15 +836,14 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
     if (!repo) return c.json({ error: "repo not found" }, 404)
     // scope="single"：这是详情面板里的单个仓库动作，不是看板上的批量——前端据此不弹
     // 顶栏那条「批量…完成」的横幅（结果就地显示在详情面板里）
-    const revisions = action === "fetch" ? undefined
-      : confirmedRevisions(action, [repo.id], (await jsonBody(c))?.[action === "pull" ? "pulls" : "pushes"])
-    if (action !== "fetch" && !revisions) return c.json({ error: `${action}Unavailable` }, 400)
+    const revisions = confirmedRevisions(action, [repo.id], (await jsonBody(c))?.[confirmationField[action as RepoAction]])
+    if (!revisions) return c.json({ error: `${action}Unavailable` }, 400)
     const taskId = startBatch(action as RepoAction, [repo.id], batchDeps, "single", revisions)
     return c.json<TaskStarted>({ taskId })
   })
 
   app.post("/api/batch", async (c) => {
-    let body: { action?: unknown; repoIds?: unknown; pushes?: unknown; pulls?: unknown }
+    let body: { action?: unknown; repoIds?: unknown; pushes?: unknown; pulls?: unknown; fetches?: unknown }
     try {
       body = await c.req.json()
     } catch {
@@ -851,9 +853,8 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
       return c.json({ error: "action must be fetch|pull|push" }, 400)
     if (!Array.isArray(body.repoIds) || body.repoIds.length === 0 || !body.repoIds.every((x) => typeof x === "string"))
       return c.json({ error: "repoIds must be a non-empty string array" }, 400)
-    const revisions = body.action === "fetch" ? undefined
-      : confirmedRevisions(body.action, body.repoIds, body[body.action === "pull" ? "pulls" : "pushes"])
-    if (body.action !== "fetch" && !revisions) return c.json({ error: `${body.action}Unavailable` }, 400)
+    const revisions = confirmedRevisions(body.action, body.repoIds, body[confirmationField[body.action as RepoAction]])
+    if (!revisions) return c.json({ error: `${body.action}Unavailable` }, 400)
     const taskId = startBatch(body.action as RepoAction, body.repoIds, batchDeps, "batch", revisions)
     return c.json<TaskStarted>({ taskId })
   })

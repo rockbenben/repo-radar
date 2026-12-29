@@ -1,4 +1,7 @@
 .rr-targets.rr-sync-review{max-height:min(52dvh,480px);overflow-wrap:anywhere}
+.rr-sync-remote{margin-top:6px;color:var(--dim);font-size:12px}
+.rr-sync-remote bdi{font:13px var(--mono);color:var(--hi)}
+.rr-sync-route+.rr-sync-route{border-top:1px solid var(--line);padding-top:8px}
 .rr-sync-route{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:8px;font:13px var(--mono)}
 .rr-sync-route .rr-target-branch{margin:0}
 .rr-sync-route code{flex-basis:100%;font:12px var(--mono);color:var(--dim)}

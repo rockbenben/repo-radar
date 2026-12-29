@@ -4,7 +4,7 @@ import { useT } from "../i18n"
 import type { RepoStatus } from "../types"
 
 type Sync = "fetch" | "pull" | "push"
-type Plan = { action: Sync | "tag" | "command"; targets: RepoStatus[]; filtered: boolean }
+type Plan = { action: "tag" | "command"; targets: RepoStatus[] }
 
 export function BatchTools({ repos, visible, selected, filterAction, onClear, onTag, onSync, onLog }: {
   repos: RepoStatus[]
@@ -24,19 +24,15 @@ export function BatchTools({ repos, visible, selected, filterAction, onClear, on
   const [busy, setBusy] = useState<"submit" | "preview" | null>(null)
   const hidden = selected.size - visible.filter((r) => selected.has(r.id)).length
   const action = plan?.action
-  const title = action === "tag" ? t("batch.addTag") : action === "command" ? t("batch.command")
-    : action ? t("annun.batch", { action: t(`action.${action}`) }) : ""
+  const title = action === "tag" ? t("batch.addTag") : t("batch.command")
   const tooLong = command.trim().length > 500
-  const ready = action === "tag" ? tag.trim() : action === "command" ? !tooLong && command.trim() : true
+  const ready = action === "tag" ? tag.trim() : !tooLong && command.trim()
 
-  function review(action: Plan["action"], filtered = false) {
-    const targets = filtered ? visible : repos.filter((repo) => selected.has(repo.id))
+  function review(action: Plan["action"] | Sync) {
+    const targets = repos.filter((repo) => selected.has(repo.id))
     if (!targets.length) return
-    if (action === "push" || action === "pull") {
-      void onSync(action, targets.map(repo => repo.id))
-      return
-    }
-    setPlan({ action, targets, filtered })
+    if (action === "tag" || action === "command") setPlan({ action, targets })
+    else void onSync(action, targets.map(repo => repo.id))
   }
 
   async function submit(dryRun = false) {
@@ -53,7 +49,7 @@ export function BatchTools({ repos, visible, selected, filterAction, onClear, on
         })
         if (!response.ok) throw new Error()
         onLog(true, t("msg.execLog", { mode: dryRun ? t("msg.execDry") : t("msg.execRun"), n: targets.length, cmd }))
-      } else if (action === "tag") {
+      } else {
         const value = tag.trim()
         const current = new Map(repos.map((repo) => [repo.id, repo]))
         const results = await Promise.all(targets.map(async ({ id }) => {
@@ -69,8 +65,6 @@ export function BatchTools({ repos, visible, selected, filterAction, onClear, on
         }
         message.success(t("batch.done", { action: title, ok: targets.length }))
         setTag("")
-      } else if (!await onSync(action, repoIds)) {
-        return
       }
       setPlan(null)
     } catch {
@@ -102,7 +96,7 @@ export function BatchTools({ repos, visible, selected, filterAction, onClear, on
         {filterAction && visible.length > 0 && (
           <div className="rr-batch-filter">
             <span>{t("batch.filtered")}</span>
-            <Button onClick={() => review(filterAction, true)}>
+            <Button onClick={() => onSync(filterAction, visible.map(repo => repo.id))}>
               {t("annun.batchAll", { op: t(`action.${filterAction}`), n: visible.length })}
             </Button>
           </div>
@@ -138,12 +132,12 @@ export function BatchTools({ repos, visible, selected, filterAction, onClear, on
                 <span className="rr-hint">Enter · {t("annun.dryRunTip")}</span>
                 {tooLong && <span className="rr-warning" role="alert">{command.trim().length} / 500</span>}
               </div>
-            ) : action === "tag" ? (
+            ) : (
               <Input autoFocus aria-label={title} value={tag} disabled={!!busy} placeholder={t("annun.tagPlaceholder")}
                 onChange={(e) => setTag(e.target.value)} onPressEnter={() => submit()} />
-            ) : <div className="rr-target">{t(`detail.${action}Tip`)}</div>}
+            )}
             <div className="rr-field">
-              <strong>{plan.filtered ? `${t("batch.filtered")} · ${plan.targets.length}` : t("annun.selected", { n: plan.targets.length })}</strong>
+              <strong>{t("annun.selected", { n: plan.targets.length })}</strong>
               <div className="rr-targets">
                 {plan.targets.map((repo) => (
                   <div key={repo.id}>

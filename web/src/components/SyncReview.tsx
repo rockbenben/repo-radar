@@ -1,21 +1,20 @@
 import { Button, Modal } from "antd"
 import { useEffect, useState } from "react"
 import { useT } from "../i18n"
-import type { PullPreview, PushPreview, RepoStatus } from "../types"
+import type { FetchPreview, PullPreview, PushPreview, RepoStatus } from "../types"
 import { StatePanel } from "./StatePanel"
 import "./SyncReview.css"
 
 type Confirmation = { repoId: string; revision: string }
 type Review = {
-  action: "pull" | "push"
+  action: "fetch" | "pull" | "push"
   repos: RepoStatus[]
   finish: (confirmations: Confirmation[]) => void
 }
 
 export function useSyncReview(repos: RepoStatus[]) {
   const [review, setReview] = useState<Review | null>(null)
-  async function confirmSync(action: "fetch" | "pull" | "push", ids: string[]) {
-    if (action === "fetch") return { repoIds: ids, body: {} }
+  async function confirmSync(action: Review["action"], ids: string[]) {
     const selected = new Set(ids)
     const confirmed = await new Promise<Confirmation[]>(resolve => {
       setReview({
@@ -30,14 +29,24 @@ export function useSyncReview(repos: RepoStatus[]) {
     if (!confirmed.length) return null
     return {
       repoIds: confirmed.map(item => item.repoId),
-      body: action === "push" ? { pushes: confirmed } : { pulls: confirmed },
+      body: action === "fetch" ? { fetches: confirmed } : action === "push" ? { pushes: confirmed } : { pulls: confirmed },
     }
   }
   return [confirmSync, review && <SyncReview {...review} />] as const
 }
 
-type Preview = PushPreview | PullPreview
+type Preview = FetchPreview | PushPreview | PullPreview
 type Result = { items: Preview[] } | { error: string }
+
+function reviewedTarget(action: Review["action"], item?: Preview): Extract<Preview, Confirmation> | null {
+  if (!item || !("revision" in item) || !item.revision || !item.remote) return null
+  if ("refs" in item) {
+    return action === "fetch" && Array.isArray(item.refs) && item.refs.length &&
+      item.refs.every(ref => ref?.source && ref.tracking && ref.head) ? item : null
+  }
+  if (action === "fetch" || !item.branch || !item.destination || !item.head) return null
+  return action === "pull" && !("localHead" in item && item.localHead) ? null : item
+}
 
 function SyncReview({ action, repos, finish }: Review) {
   const pull = action === "pull"
@@ -68,36 +77,45 @@ function SyncReview({ action, repos, finish }: Review) {
   const previews = new Map(result && "items" in result ? result.items.map(item => [item.repoId, item]) : [])
   const confirmations: Confirmation[] = []
   const rows = repos.map(repo => {
-    const item = previews.get(repo.id)
-    const localHead = pull && item && "localHead" in item ? item.localHead : null
-    const ready = item && "revision" in item && item.revision && item.branch && item.head && item.remote && item.destination
-      && (!pull || localHead) ? item : null
+    const ready = reviewedTarget(action, previews.get(repo.id))
     if (ready) confirmations.push({ repoId: repo.id, revision: ready.revision })
     return (
       <div key={repo.id}>
         <strong><bdi>{repo.name}</bdi></strong>
         <div className="rr-hint" dir="ltr">{repo.path}</div>
-        {ready ? (
+        {!ready ? <div className="rr-sync-skip">{t(`err.${action}Unavailable`)}</div> : "refs" in ready ? (
+          <>
+            <div className="rr-sync-remote">{t("detail.remote")} <bdi>{ready.remote}</bdi></div>
+            {ready.refs.map(ref => (
+              <div className="rr-sync-route" dir="ltr" key={ref.tracking}>
+                <bdi>{ref.source}</bdi>
+                <span aria-hidden="true">→</span>
+                <bdi className="rr-target-branch">{ref.tracking}</bdi>
+                <code><bdi>{ref.head}</bdi></code>
+              </div>
+            ))}
+          </>
+        ) : (
           <div className="rr-sync-route" dir="ltr">
             <bdi>{pull ? `${ready.remote}/${ready.destination}` : ready.branch}</bdi>
             <span aria-hidden="true">→</span>
             <bdi className="rr-target-branch">{pull ? ready.branch : `${ready.remote}/${ready.destination}`}</bdi>
             <code>{pull && <span className="rr-hint">{t("detail.remote")} </span>}<bdi>{ready.head}</bdi></code>
-            {localHead && (
-              <code><span className="rr-hint">{t("git.current")} </span><bdi>{localHead}</bdi></code>
+            {pull && "localHead" in ready && (
+              <code><span className="rr-hint">{t("git.current")} </span><bdi>{ready.localHead}</bdi></code>
             )}
           </div>
-        ) : <div className="rr-sync-skip">{t(pull ? "err.pullUnavailable" : "err.pushUnavailable")}</div>}
+        )}
       </div>
     )
   })
   return (
-    <Modal open centered rootClassName="rr-dialog" width={620} title={t(pull ? "pull.review" : "push.review")}
+    <Modal open centered rootClassName="rr-dialog" width={620} title={t(`${action}.review`)}
       onCancel={() => finish([])} cancelText={t("modal.cancel")} closable={{ "aria-label": t("common.close") }}
-      okText={t(pull ? "pull.confirm" : "push.confirm", { n: confirmations.length })} okButtonProps={{ disabled: !confirmations.length }}
+      okText={t(`${action}.confirm`, { n: confirmations.length })} okButtonProps={{ disabled: !confirmations.length }}
       onOk={() => { if (confirmations.length) finish(confirmations) }}>
       <div className="rr-form">
-        {pull && <div className="rr-hint">{t("detail.pullTip")}</div>}
+        {action !== "push" && <div className="rr-hint">{t(`detail.${action}Tip`)}</div>}
         {!result ? <StatePanel compact kind="loading" title={t("common.loading")} />
           : "error" in result ? <StatePanel compact kind="error" title={t("detail.readFail", { err: result.error })} />
           : <div className="rr-targets rr-sync-review">{rows}</div>}

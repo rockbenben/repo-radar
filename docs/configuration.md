@@ -27,6 +27,16 @@ Full scans read local Git state. Set **Remote refresh interval (minutes)** to fe
 branch's upstream in the background, including in repositories with local changes. This timer runs
 independently of periodic scans. Manual **Fetch** refreshes the selected repository on demand.
 
+Manual and batch fetches show the selected remote and each source branch, tracking
+branch and commit ID before you confirm. Scheduled fetches check only the current
+branch’s upstream. Both paths download objects first and recheck the remote URL and
+fetch mappings before updating tracking branches in one Git transaction per repository.
+If the check fails, downloaded objects may remain, but no tracking branch is moved.
+
+These fetches support branch mappings from `refs/heads/` to `refs/remotes/`, including
+wildcards and exclusions. They skip ambiguous mappings, mirrors and multiple fetch URLs.
+They do not prune, fetch tags, recurse into submodules or write `FETCH_HEAD`.
+
 Enable **Auto-pull** to apply fetched commits during a scheduled remote refresh when the worktree
 is clean and the branch is strictly behind. A repository can override that policy in its detail
 panel. Enabling auto-pull globally or for one repository uses the existing remote refresh interval.

@@ -60,6 +60,7 @@ One card per repo — health color, branch, working-tree breakdown, ahead/behind
 - **Save a view** — any filter + sort + grouping, named and reusable.
 - **Act in batches** — fetch / pull / push across selected repos, or run one shell command in all of them. One repo failing never stops the rest.
 - **Work in place** — stage individual files, review side-by-side diffs, commit, switch or merge branches, and check GitHub PRs, issues and CI in the detail panel.
+- **Single and batch fetches** — review the remote, branch mappings and commit IDs. If the configuration or a reviewed tracking branch changes, that repository is skipped. Fetch leaves local branches, tags and stale tracking branches alone.
 - **Single and batch pulls** — review the live upstream branch and both commit IDs. Each repository fast-forwards only to the reviewed commit. If either branch, commit or remote changes, the app skips that repository and continues with the others.
 - **Single and batch pushes** — review each local branch, full commit ID and remote destination branch. If a commit or destination changes while queued, that repository is skipped and the rest continue.
 - **Commit and push** — push the exact new commit to a single destination branch. If the branch, commit ID or destination changes, or the destination is ambiguous, the app keeps the local commit and skips the push.

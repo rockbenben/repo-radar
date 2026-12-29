@@ -21,6 +21,8 @@ const ERR_KEY: Record<string, string> = {
   ghNotLoggedIn: "err.ghNotLoggedIn",
   ghQueryFailed: "err.ghQueryFailed",
   noPushDestination: "err.noPushDestination",
+  fetchUnavailable: "err.fetchUnavailable",
+  fetchChanged: "err.fetchChanged",
   pullUnavailable: "err.pullUnavailable",
   pullChanged: "err.pullChanged",
   pushUnavailable: "err.pushUnavailable",

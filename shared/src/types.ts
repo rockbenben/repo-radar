@@ -99,6 +99,10 @@ export interface RepoStatus {
   suspect?: { oldId: string; oldPath: string } | null
 }
 
+export type FetchPreview =
+  | { repoId: string; remote: string; refs: { source: string; tracking: string; head: string }[]; revision: string }
+  | { repoId: string; error: "fetchUnavailable" }
+
 export type PushPreview =
   | { repoId: string; branch: string; head: string; remote: string; destination: string; revision: string }
   | { repoId: string; error: "pushUnavailable" }
