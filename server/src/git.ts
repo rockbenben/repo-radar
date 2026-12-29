@@ -971,13 +971,14 @@ const COMMIT_TIMEOUT_MS = 120_000
 
 export async function commitRepo(
   path: string, message: string, push: boolean,
-  options?: { scope: "staged" | "all"; branch: string | null; head: string | null },
+  options?: { scope: "staged" | "all"; branch: string | null; head: string | null; revision?: string },
 ): Promise<CommitResult> {
   try {
-    const { readIndex } = await import("./index-actions")
+    const { readIndex, matchesRevision } = await import("./index-actions")
     const state = await readIndex(path)
     if (state.conflicted.length || (state.merging && options?.scope !== "staged") ||
-        (options && (state.branch !== options.branch || state.head !== options.head))) {
+        (options && (state.branch !== options.branch || state.head !== options.head)) ||
+        (options?.revision !== undefined && !matchesRevision(state, options.revision, options.scope))) {
       return { ok: false, code: "commitError", message: "index.stale", detail: "index.stale" }
     }
     if (!options || options.scope === "all") await runGit(path, ["add", "-A"], COMMIT_TIMEOUT_MS)

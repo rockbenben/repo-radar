@@ -59,7 +59,8 @@ One card per repo — health color, branch, working-tree breakdown, ahead/behind
 - **Find it** — search, or filter by language, `#tag` or signal lamp. ⌘/Ctrl-K opens a launcher.
 - **Save a view** — any filter + sort + grouping, named and reusable.
 - **Act in batches** — fetch / pull / push across selected repos, or run one shell command in all of them. One repo failing never stops the rest.
-- **Work in place** — the detail panel commits with a live diff, switches branches, discards changes, prunes merged branches, and pulls GitHub PR & CI on demand.
+- **Work in place** — stage individual files, review side-by-side diffs, commit, switch or merge branches, and check GitHub PRs, issues and CI in the detail panel.
+- **Resolve conflicts** — switch between files, keep either side or both per hunk, edit the result and preview it. Choose a side across multiple files, including binary and modify/delete conflicts.
 - **Start & move repos** — **+ New** creates a repo and puts it straight on the board; manifest export / import moves your repo list — paths, remotes, groups, tags — to another machine. Repos already under a scan directory are counted as already tracked on import rather than added again.
 
 The lamps along the top are the alert types — no remote, detached HEAD, unpushed, uncommitted, behind, stashed. Switch off the ones you don't care about in ⚙ Settings.

@@ -31,7 +31,7 @@ export function TextConflict({ draft, blocked, onChange }: {
   blocked: boolean
   onChange: (next: TextDraft) => void
 }) {
-  const { message } = App.useApp()
+  const { message, modal } = App.useApp()
   const t = useT()
   const { data, blocks, choices, cursor } = draft
   const [whole, setWhole] = useState(false)
@@ -50,6 +50,19 @@ export function TextConflict({ draft, blocked, onChange }: {
     copy[cursor] = next
     onChange({ ...draft, choices: copy })
     setPreview(false)
+  }
+  const replace = (next?: Resolution) => {
+    if ((choice?.kind === "draft" || choice?.kind === "manual") && choice.text !== (next?.text ?? block?.ours ?? data.working)) {
+      modal.confirm({
+        title: t("conflict.discard"),
+        content: <bdi>{data.file}{block && ` · ${t("conflict.block")} ${cursor + 1}`}</bdi>,
+        centered: true, className: "rr-confirm", focusable: { autoFocusButton: "cancel" },
+        okText: t("conflict.discardOk"), okButtonProps: { danger: true }, cancelText: t("modal.cancel"),
+        onOk: () => update(next),
+      })
+    } else {
+      update(next)
+    }
   }
   const copyResult = async () => {
     try {
@@ -91,11 +104,11 @@ export function TextConflict({ draft, blocked, onChange }: {
       </div>
       {block && <div className="rr-three-picks">
         <Button disabled={blocked} aria-pressed={choice?.kind === "ours"}
-          onClick={() => update({ kind: "ours", text: block.ours })}>{t("conflict.keepOurs")}</Button>
+          onClick={() => replace({ kind: "ours", text: block.ours })}>{t("conflict.keepOurs")}</Button>
         <Button disabled={blocked} aria-pressed={choice?.kind === "both"}
-          onClick={() => update({ kind: "both", text: keepBoth(block) })}>{t("conflict.both")}</Button>
+          onClick={() => replace({ kind: "both", text: keepBoth(block) })}>{t("conflict.both")}</Button>
         <Button disabled={blocked} aria-pressed={choice?.kind === "theirs"}
-          onClick={() => update({ kind: "theirs", text: block.theirs })}>{t("conflict.keepTheirs")}</Button>
+          onClick={() => replace({ kind: "theirs", text: block.theirs })}>{t("conflict.keepTheirs")}</Button>
       </div>}
       <div className="rr-three-result">
         <div className="rr-three-bar">
@@ -105,7 +118,7 @@ export function TextConflict({ draft, blocked, onChange }: {
             onChange={value => setPreview(value === "preview")} />
           <div>
             {preview ? <Button size="small" onClick={copyResult}>{t("conflict.copy")}</Button> : <>
-              <Button type="text" size="small" disabled={!choice || blocked} onClick={() => update()}>{t("conflict.reset")}</Button>
+              <Button type="text" size="small" disabled={!choice || blocked} onClick={() => replace()}>{t("conflict.reset")}</Button>
               {block && <Button size="small" type={choice?.kind === "draft" ? "primary" : "default"} disabled={blocked || done(cursor)}
                 onClick={() => update({ kind: "manual", text: currentText })}>{t("conflict.apply")}</Button>}
             </>}

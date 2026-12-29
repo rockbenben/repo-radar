@@ -26,9 +26,9 @@ const stub = (dirty: DirtyCounts, hash = "aaa"): RepoStatus => ({
 })
 const dirty = (unstaged: number): DirtyCounts => ({ staged: 0, unstaged, untracked: 0, conflicted: 0 })
 
-const emptyIndex = { branch: "main", head: "aaa", merging: false, conflicted: [], staged: [], unstaged: [], untracked: [] }
+const emptyIndex = { branch: "main", head: "aaa", revision: "v1", merging: false, conflicted: [], staged: [], unstaged: [], untracked: [] }
 const noop = () => {}
-const panel = (repo: RepoStatus) => (
+const panel = (repo: RepoStatus, onLog: (ok: boolean, text: string) => void = noop) => (
   <ConfigProvider>
     <I18nProvider lang="zh-Hans" setLang={() => {}}>
       <AntApp>
@@ -40,7 +40,7 @@ const panel = (repo: RepoStatus) => (
           onOpen={noop}
           onCopyPath={noop}
           onSync={async () => null}
-          onLog={noop}
+          onLog={onLog}
           onClose={noop}
         />
       </AntApp>
@@ -382,7 +382,7 @@ it("reviews tracked and untracked files without narrowing the scope of the commi
   fireEvent.keyDown(input, { key: "Enter", ctrlKey: true, isComposing: true })
   expect(posts).toEqual([])
   fireEvent.keyDown(input, { key: "Enter", ctrlKey: true })
-  await waitFor(() => expect(posts).toEqual([{ message: "Update docs\n\nDetails", push: false, scope: "all", branch: "main", head: "aaa" }]))
+  await waitFor(() => expect(posts).toEqual([{ message: "Update docs\n\nDetails", push: false, scope: "all", branch: "main", head: "aaa", revision: "v1" }]))
 })
 
 it("只提交暂存内容，取消最后一项后不会自动扩大提交范围", async () => {
@@ -408,7 +408,7 @@ it("只提交暂存内容，取消最后一项后不会自动扩大提交范围"
   fireEvent.click(button)
   await screen.findByRole("button", { name: "暂存 · a.ts" })
   fireEvent.keyDown(screen.getByLabelText(/提交信息/), { key: "Enter", ctrlKey: true })
-  expect(calls).toEqual([{ action: "unstage", file: "a.ts", branch: "main", head: "aaa" }])
+  expect(calls).toEqual([{ action: "unstage", file: "a.ts", branch: "main", head: "aaa", revision: "v1" }])
   expect(screen.getByText(/未暂存的改动不会/)).toBeTruthy()
 })
 
@@ -432,7 +432,38 @@ it("冲突解决前阻止快捷提交，标记解决后只提交合并暂存区"
   await screen.findByText(/合并中，检查暂存区/)
   fireEvent.keyDown(input, { key: "Enter", ctrlKey: true })
   await waitFor(() => expect(calls).toEqual([
-    { action: "resolve", file: "a.ts", branch: "main", head: "aaa" },
-    { message: "Merge work", push: false, scope: "staged", branch: "main", head: "aaa" },
+    { action: "resolve", file: "a.ts", branch: "main", head: "aaa", revision: "v1" },
+    { message: "Merge work", push: false, scope: "staged", branch: "main", head: "aaa", revision: "v1" },
   ]))
+})
+
+it("暂存文件被替换时关闭旧预览并保留提交信息，重试后如实记录推送失败", async () => {
+  const log = vi.fn()
+  const revisions: string[] = []
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/index")) return Response.json({
+      ...emptyIndex, staged: [revisions.length ? "b.ts" : "a.ts"], revision: revisions.length ? "v2" : "v1",
+    })
+    if (url.endsWith("/diff?scope=staged")) return Response.json({ diff: "+previous", untracked: [] })
+    if (init?.method === "POST") {
+      revisions.push(JSON.parse(String(init.body)).revision)
+      return Response.json(revisions.length === 1
+        ? { ok: false, message: "index.stale" }
+        : { ok: true, code: "pushFailed", detail: "offline" })
+    }
+    return Response.json({ branches: [], remoteBranches: [], recentCommits: [], stashes: [], days: [] })
+  }))
+  render(panel(stub({ ...dirty(0), staged: 1 }), log))
+  await screen.findByRole("button", { name: "取消暂存 · a.ts" })
+  fireEvent.click(screen.getByText("查看 diff"))
+  await screen.findByText("+previous")
+  const input = screen.getByLabelText(/提交信息/)
+  fireEvent.change(input, { target: { value: "One" } })
+  fireEvent.click(document.querySelector(".rr-d-pushend input")!)
+  fireEvent.keyDown(input, { key: "Enter", ctrlKey: true })
+  await screen.findByRole("button", { name: "取消暂存 · b.ts" })
+  expect(screen.queryByText("+previous")).toBeNull()
+  fireEvent.keyDown(screen.getByDisplayValue("One"), { key: "Enter", ctrlKey: true })
+  await waitFor(() => expect(log).toHaveBeenLastCalledWith(false, expect.stringContaining("已提交，推送失败：offline")))
+  expect(revisions).toEqual(["v1", "v2"])
 })

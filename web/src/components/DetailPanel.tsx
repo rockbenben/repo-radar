@@ -168,7 +168,7 @@ export function DetailPanel({
       const r = await fetch(`/api/repos/${repo.id}/commit`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ message: msg, push: pushToo, scope: stagedOnly ? "staged" : "all", branch: index.branch, head: index.head }),
+        body: JSON.stringify({ message: msg, push: pushToo, scope: stagedOnly ? "staged" : "all", branch: index.branch, head: index.head, revision: index.revision }),
       })
       const data = (await r.json()) as CommitResult
       if (data.ok) {
@@ -180,12 +180,15 @@ export function DetailPanel({
               : t("msg.commitOk")
         if (data.code === "pushFailed") message.warning(toast)
         else message.success(toast)
-        onLog(true, t("msg.commitLog", { name: repo.name, msg }) + (pushToo ? t("msg.commitPush") : ""))
+        const log = t("msg.commitLog", { name: repo.name, msg })
+        if (data.code === "pushFailed") onLog(false, `${log} · ${toast}`)
+        else onLog(true, log + (data.code === "committedPushed" ? t("msg.commitPush") : ""))
         setCommitMsg("")
         setScope(null)
         setPushToo(false)
         closeDiff()
       } else {
+        if (data.message === "index.stale") closeDiff()
         const reason = data.message === "index.stale" ? t("index.stale") : data.detail ?? data.message
         message.error(`${t("msg.commitFail")}: ${reason}`)
         onLog(false, t("msg.commitFailLog", { name: repo.name, msg: reason }))
@@ -209,11 +212,12 @@ export function DetailPanel({
     if (writing || !index) return
     setIndexWrite({ action, file })
     try {
-      const res = await postResult("index", { action, file, branch: index.branch, head: index.head })
+      const res = await postResult("index", { action, file, branch: index.branch, head: index.head, revision: index.revision })
       if (res.ok) {
         setScope("staged")
         closeDiff()
       } else {
+        if (res.message === "index.stale") closeDiff()
         message.error(t(["index.stale", "index.markers"].includes(res.message) ? res.message : "index.failed"))
       }
       await refreshIndex()

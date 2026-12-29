@@ -53,6 +53,39 @@ it("does not write until all chunks are resolved and the user saves the preview"
   expect(post).toHaveBeenCalledWith({ file, revision: "v1", content })
 })
 
+it("keeps a manual draft when replacing it with incoming changes is cancelled", async () => {
+  const { post } = editor()
+  const input = await screen.findByRole("textbox") as HTMLTextAreaElement
+  fireEvent.change(input, { target: { value: "custom revision" } })
+  fireEvent.click(button("保留传入"))
+  const dialog = (await screen.findByText("放弃未保存的编辑？", { selector: ".ant-modal-confirm-title" })).closest<HTMLElement>('[role="dialog"]')!
+  fireEvent.click(within(dialog).getByRole("button", { name: /取\s*消/ }))
+  expect(input.value).toBe("custom revision")
+  expect(post).not.toHaveBeenCalled()
+})
+
+it("asks before resetting a confirmed manual edit", async () => {
+  const { post } = editor()
+  const input = await screen.findByRole("textbox") as HTMLTextAreaElement
+  fireEvent.change(input, { target: { value: "custom revision" } })
+  fireEvent.click(button("确认此块"))
+  fireEvent.click(button("重置此块"))
+  expect(input.value).toBe("custom revision")
+  fireEvent.click(await screen.findByText("放弃编辑"))
+  await waitFor(() => expect(input.value).toBe("left\n"))
+  expect(post).not.toHaveBeenCalled()
+})
+
+it("switches presets without prompting when no manual text will be lost", async () => {
+  editor()
+  const input = await screen.findByRole("textbox") as HTMLTextAreaElement
+  fireEvent.change(input, { target: { value: "right\n" } })
+  fireEvent.click(button("保留传入"))
+  expect(button("保留传入").getAttribute("aria-pressed")).toBe("true")
+  fireEvent.click(button("保留双方"))
+  expect(input.value).toBe("left\nright\n")
+})
+
 it("keeps a stale result available for copying and prevents a second save", async () => {
   const { post, onSaved } = editor("index.stale")
   fireEvent.click(await screen.findByText("保留当前"))

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { lstat } from "node:fs/promises"
 import { join } from "node:path"
 import { GitError, readWorktree, runGit } from "./git"
@@ -20,9 +21,13 @@ export async function readIndex(path: string): Promise<IndexState> {
     mergeActive(path),
   ])
   const state: IndexState = {
+    revision: "",
     staged: [], unstaged: [], untracked: [], conflicted: [], merging, head: null, branch: null,
   }
+  const index = createHash("sha256")
+  const worktree = createHash("sha256")
   for (const record of stdout.split("\0")) {
+    if (record && !record.startsWith("#")) worktree.update(record).update("\0")
     if (record.startsWith("# branch.oid ")) {
       const oid = record.slice("# branch.oid ".length)
       state.head = oid === "(initial)" ? null : oid
@@ -32,14 +37,27 @@ export async function readIndex(path: string): Promise<IndexState> {
     } else if (record.startsWith("? ")) {
       state.untracked.push(record.slice(2))
     } else if (record.startsWith("u ")) {
+      index.update(record).update("\0")
       state.conflicted.push(record.split(" ").slice(10).join(" "))
     } else if (record.startsWith("1 ")) {
-      const file = record.split(" ").slice(8).join(" ")
-      if (record[2] !== ".") state.staged.push(file)
+      const fields = record.split(" ")
+      const file = fields.slice(8).join(" ")
+      if (record[2] !== ".") {
+        // Porcelain v2 index status, mode and object ID exclude later unstaged edits.
+        index.update(JSON.stringify([record[2], fields[4], fields[7], file]))
+        state.staged.push(file)
+      }
       if (record[3] !== ".") state.unstaged.push(file)
     }
   }
+  index.update(JSON.stringify([state.branch, state.head, merging]))
+  state.revision = `${index.digest("hex")}.${worktree.digest("hex")}`
   return state
+}
+
+export function matchesRevision(state: IndexState, revision: string, scope: "staged" | "all"): boolean {
+  if (scope === "all") return state.revision === revision
+  return state.revision.split(".")[0] === revision.split(".")[0]
 }
 
 export async function changeIndex(path: string, body: Record<string, unknown>): Promise<{ ok: boolean; message: string }> {
@@ -48,7 +66,8 @@ export async function changeIndex(path: string, body: Record<string, unknown>): 
   if (typeof file !== "string" || !file || file.endsWith("/")) return stale
   try {
     const state = await readIndex(path)
-    if (branch !== state.branch || head !== state.head) return stale
+    if (branch !== state.branch || head !== state.head ||
+        (body.revision !== undefined && body.revision !== state.revision)) return stale
     // A literal pathspec still selects descendants when a file becomes a directory.
     if ([state.staged, state.unstaged, state.untracked, state.conflicted].some(files =>
       files.some(name => name.startsWith(`${file}/`)))) return stale

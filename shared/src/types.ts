@@ -178,6 +178,7 @@ export interface ConflictFile {
 }
 
 export interface IndexState {
+  revision: string
   staged: string[]
   unstaged: string[]
   untracked: string[]

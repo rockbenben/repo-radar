@@ -27,9 +27,10 @@ it("commits only the selected index version and rejects superseded targets", asy
   writeFileSync(join(path, file), "selected")
   expect((await changeIndex(path, { ...target, file: "." })).ok).toBe(false)
   expect((await changeIndex(path, target)).ok).toBe(true)
+  const { revision } = await readIndex(path)
   writeFileSync(join(path, file), "later")
   expect(await readIndex(path)).toMatchObject({ staged: [file], unstaged: [file] })
-  const options = { scope: "staged", branch, head } as const
+  const options = { scope: "staged", branch, head, revision } as const
   expect((await commitRepo(path, "selected", false, options)).ok).toBe(true)
   expect(git(path, "show", "HEAD:f0.txt")).toBe("selected")
   expect(await readIndex(path)).toMatchObject({ staged: [], unstaged: [file], untracked: ["new.txt"] })
@@ -40,6 +41,22 @@ it("commits only the selected index version and rejects superseded targets", asy
   writeFileSync(join(path, file, "private.txt"), "unselected")
   expect((await changeIndex(path, { ...target, head: (await readIndex(path)).head })).ok).toBe(false)
   expect((await readIndex(path)).staged).toEqual([])
+})
+
+it("rejects a replaced staged blob and newly discovered files before mutating the index", async () => {
+  const path = makeRepo({ dirty: true })
+  const file = "f0.txt"
+  git(path, "add", file)
+  const before = await readIndex(path)
+  writeFileSync(join(path, file), "replacement")
+  git(path, "add", file)
+  expect(await changeIndex(path, { ...before, file, action: "unstage" })).toMatchObject({ ok: false, message: "index.stale" })
+  expect(await commitRepo(path, "stale", false, { ...before, scope: "staged" })).toMatchObject({ ok: false, message: "index.stale" })
+  const current = await readIndex(path)
+  writeFileSync(join(path, "unexpected.txt"), "private")
+  expect(await commitRepo(path, "all", false, { ...current, scope: "all" })).toMatchObject({ ok: false, message: "index.stale" })
+  expect(await readIndex(path)).toMatchObject({ head: before.head, staged: [file], untracked: ["new.txt", "unexpected.txt"] })
+  expect(git(path, "show", ":f0.txt")).toBe("replacement")
 })
 
 it.each(["ours", "delete"])("requires explicit conflict resolution before completing a merge (%s)", async choice => {

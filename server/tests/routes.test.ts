@@ -858,7 +858,14 @@ describe("api", () => {
       const preview = await (await t.app.request(`${base}/diff?scope=staged`)).json() as RepoDiff
       expect(preview.diff).toContain("only this")
       expect(preview.untracked).toEqual([])
-      expect(await (await post("commit", { message: "One", scope: "staged" })).json()).toMatchObject({ ok: true })
+      const { revision } = await (await t.app.request(`${base}/index`)).json() as IndexState
+      git(t.repo, "reset", "--", "one.txt")
+      git(t.repo, "add", "two.txt")
+      const commit = { message: "One", scope: "staged", revision }
+      expect(await (await post("commit", commit)).json()).toMatchObject({ ok: false, message: "index.stale" })
+      git(t.repo, "reset", "--", "two.txt")
+      git(t.repo, "add", "one.txt")
+      expect(await (await post("commit", commit)).json()).toMatchObject({ ok: true })
       expect(git(t.repo, "status", "--porcelain").trim()).toBe("?? two.txt")
     } finally {
       t.cleanup()

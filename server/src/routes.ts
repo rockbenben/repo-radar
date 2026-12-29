@@ -339,7 +339,7 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
   app.post("/api/repos/:id/commit", async (c) => {
     const repo = store.get(c.req.param("id"))
     if (!repo) return c.json({ error: "repo not found" }, 404)
-    let body: { message?: unknown; push?: unknown; scope?: unknown; branch?: unknown; head?: unknown }
+    let body: { message?: unknown; push?: unknown; scope?: unknown; branch?: unknown; head?: unknown; revision?: unknown }
     try {
       body = await c.req.json()
     } catch {
@@ -348,12 +348,13 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
     if (typeof body.message !== "string" || body.message.trim() === "")
       return c.json({ error: "message must be a non-empty string" }, 400)
     const push = body.push === true
-    const { scope, branch, head } = body
+    const { scope, branch, head, revision } = body
     let options: Parameters<typeof commitRepo>[3]
-    if (scope !== undefined) {
+    if (scope !== undefined || revision !== undefined) {
       if ((scope !== "all" && scope !== "staged") || (branch !== null && typeof branch !== "string") ||
+          (revision !== undefined && typeof revision !== "string") ||
           (head !== null && typeof head !== "string")) return c.json({ error: "invalid commit scope" }, 400)
-      options = { scope, branch, head }
+      options = { scope, branch, head, revision }
     }
     const r = await withRepoTarget(repo, (path) => commitRepo(path, body.message as string, push, options))
     const updated = await store.refreshOne(repo.id, { skipCache: true }) // 刚 commit/push 过，见 RefreshOptions
