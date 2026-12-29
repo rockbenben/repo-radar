@@ -229,8 +229,11 @@ it("rechecks each approved commit under its repository lock and pushes only the 
   expect(remote(unchanged)).toBe(git(unchanged.path, "rev-parse", "HEAD"))
 })
 
-it("skips a switched branch while the other queued pull fast-forwards to its reviewed tip", async () => {
-  const repos = await Promise.all([makeBehindRepo(), makeBehindRepo()].map(path => getRepoStatus(path)))
+it.each(["branch", "fetch mapping"])("skips a queued pull after a %s change while the other repo fast-forwards", async change => {
+  const repos = await Promise.all([makeBehindRepo(), makeBehindRepo()].map(path => {
+    git(path, "update-ref", "refs/remotes/origin/main", "HEAD")
+    return getRepoStatus(path)
+  }))
   const revisions = new Map<string, string>()
   for (const repo of repos) {
     const preview = await withRepoTarget(repo, path => previewPull(path, repo.id))
@@ -239,15 +242,21 @@ it("skips a switched branch while the other queued pull fast-forwards to its rev
   }
   const [changed, unchanged] = repos
   const before = git(changed.path, "rev-parse", "HEAD")
-  const expected = git(unchanged.path, "rev-parse", "origin/main")
+  const expected = git(git(unchanged.path, "remote", "get-url", "origin").trim(), "rev-parse", "main")
   let task!: ReturnType<typeof runBatchToEnd>
   await withRepoTarget(changed, async path => {
     task = runBatchToEnd("pull", repos, [], revisions)
     await setImmediate()
-    git(path, "switch", "-qc", "other")
-    git(path, "branch", "--set-upstream-to=origin/main")
+    if (change === "branch") {
+      git(path, "switch", "-qc", "other")
+      git(path, "branch", "--set-upstream-to=origin/main")
+    } else {
+      git(path, "config", "--add", "remote.origin.fetch", "+refs/heads/release:refs/remotes/origin/extra")
+    }
   })
   const { events } = await task
+  expect(git(changed.path, "rev-parse", "origin/main")).toBe(before)
+  expect(git(unchanged.path, "rev-parse", "origin/main")).toBe(expected)
   expect(events.at(-1)?.results).toEqual(expect.arrayContaining([
     expect.objectContaining({ repoId: changed.id, ok: false, message: "pullChanged" }),
     expect.objectContaining({ repoId: unchanged.id, ok: true }),

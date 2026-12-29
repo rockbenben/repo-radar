@@ -847,13 +847,6 @@ export async function readAutoPullStatus(path: string, gitDir: string): Promise<
   ], undefined, AUTO_PULL_ENV)).stdout)
 }
 
-async function fetchTrackingBranch(path: string, remote: string, source: string, tracking: string, timeout: number) {
-  await runGit(path, [
-    "fetch", "--no-tags", "--no-prune", "--no-recurse-submodules", "--no-write-fetch-head",
-    "--refmap=", "--", remote, `+${source}:${tracking}`,
-  ], timeout, AUTO_PULL_ENV)
-}
-
 type CheckedPull = Extract<PullPreview, { revision: string }>
 
 /** Update just the configured remote-tracking ref. This also works while the worktree is dirty. */
@@ -886,22 +879,19 @@ export async function fastForwardUpstream(
 }
 
 async function pullTarget(path: string) {
-  const marker = readWorktreeMarker(path)
-  if (!marker) return null
+  const { fetchConfig } = await import("./fetch")
+  const config = await fetchConfig(path)
+  if (!config?.source || !config.tracking) return null
   const refs = await runGit(path, [
     "for-each-ref", "--format=%(HEAD)%09%(refname)%09%(objectname)%09%(upstream)%09%(upstream:remotename)%09%(upstream:remoteref)", "refs/heads/",
   ])
   const row = splitLines(refs).find(line => line.startsWith("*\trefs/heads/"))
   if (!row) return null
   const [, ref, localHead, tracking, remote, source] = row.split("\t")
-  if (!tracking?.startsWith("refs/remotes/") || !remote || remote === "." || !source?.startsWith("refs/heads/")) return null
-  const branch = ref.slice("refs/heads/".length)
-  const merges = await runGit(path, ["config", "--null", "--get-all", `branch.${branch}.merge`])
-  if (merges.stdout !== `${source}\0`) return null
-  const url = (await runGit(path, ["remote", "get-url", "--", remote])).stdout.replace(/\r?\n$/, "")
-  if (!url || /[\r\n]/.test(url)) return null
-  const key = JSON.stringify([path, marker, ref, localHead, tracking, remote, source, url])
-  return { branch, localHead, tracking, remote, source, key }
+  const { branch } = config
+  if (ref !== `refs/heads/${branch}` || remote !== config.remote || source !== config.source ||
+    tracking !== `refs/remotes/${config.tracking}`) return null
+  return { branch, localHead, tracking, remote, source, fetchKey: config.key, key: JSON.stringify([config.key, localHead]) }
 }
 
 function pullRevision(key: string, head: string) {
@@ -922,17 +912,12 @@ export async function previewPull(path: string, repoId: string): Promise<PullPre
   return { repoId, error: "pullUnavailable" }
 }
 
-async function fetchReviewed(path: string, head: string, revision: string, timeout: number) {
-  const target = await pullTarget(path).catch(() => null)
-  if (!target || !head || revision !== pullRevision(target.key, head)) return null
-  const { tracking, remote, source } = target
-  await fetchTrackingBranch(path, remote, source, tracking, timeout)
-  return tracking
-}
-
 async function pullReviewed(path: string, revision: string) {
   const head = revision.split(".")[1]
-  const tracking = await fetchReviewed(path, head, revision, ACTION_TIMEOUT_MS)
+  const target = await pullTarget(path).catch(() => null)
+  if (!target || !head || revision !== pullRevision(target.key, head)) throw new Error("pull.changed")
+  const { fetchUpstream } = await import("./fetch")
+  const tracking = await fetchUpstream(path, target.branch, ACTION_TIMEOUT_MS, target.fetchKey, head)
   if (!tracking || !await matchesPull(path, tracking, head, revision)) throw new Error("pull.changed")
   return mergePull(path, head)
 }

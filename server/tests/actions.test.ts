@@ -89,9 +89,9 @@ it.each(["switch", "advance", "url", "source", "tip", "multiple"])("blocks a pul
   }
   if (change === "tip") git(bare, "update-ref", "refs/heads/main", "main~1")
   if (change === "multiple") git(path, "config", "--add", "branch.main.merge", "refs/heads/other")
-  const before = git(path, "rev-parse", "HEAD")
+  const before = git(path, "show-ref", "--head")
   expect(await runRepoAction(path, "pull", revision)).toEqual({ ok: false, message: "pullChanged" })
-  expect(git(path, "rev-parse", "HEAD")).toBe(before)
+  expect(git(path, "show-ref", "--head")).toBe(before)
 })
 
 it("rechecks the upstream after a fetch hook changes it", async () => {

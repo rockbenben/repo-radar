@@ -80,16 +80,21 @@ function connection(config: Config) {
   return { alias, env }
 }
 
-async function checkRefs(path: string, config: Config, upstreamOnly: boolean) {
-  const source = upstreamOnly ? config.source : null
-  if (upstreamOnly && !source) return null
-  const { alias, env } = connection(config)
+async function trackingTips(path: string) {
   const local = await runGit(path, ["for-each-ref", "--format=%(refname)%09%(objectname)%09%(symref)", remotes])
   const old = new Map<string, string>()
   for (const line of splitLines(local)) {
     const [name, oid, symbolic] = line.split("\t")
     old.set(name, symbolic ? "" : oid)
   }
+  return old
+}
+
+async function checkRefs(path: string, config: Config, upstreamOnly: boolean) {
+  const source = upstreamOnly ? config.source : null
+  if (upstreamOnly && !source) return null
+  const { alias, env } = connection(config)
+  const old = await trackingTips(path)
   const listing = await runGit(path, ["ls-remote", "--heads", "--", alias, ...(source ? [source] : [])], 15_000, env)
   const refs: Ref[] = []
   const seen = new Set<string>()
@@ -130,8 +135,15 @@ async function download(path: string, config: Config, refs: Ref[], timeout: numb
   const commands = refs.map(ref => ref.head === ref.old
     ? `verify ${remotes}${ref.tracking} ${ref.old}\n`
     : `update ${remotes}${ref.tracking} ${ref.head} ${ref.old}\n`)
-  await runGitWithInput(path, ["update-ref", "--no-deref", "--stdin", "-m", `fetch ${config.remote}`], `start\n${commands.join("")}prepare\ncommit\n`, timeout, quiet)
-  return true
+  try {
+    await runGitWithInput(path, ["update-ref", "--no-deref", "--stdin", "-m", `fetch ${config.remote}`],
+      `start\n${commands.join("")}prepare\ncommit\n`, timeout, quiet)
+    return true
+  } catch (error) {
+    const current = await trackingTips(path)
+    if (refs.some(ref => (current.get(remotes + ref.tracking) ?? "0".repeat(ref.head.length)) !== ref.old)) return false
+    throw error
+  }
 }
 
 export async function runReviewedFetch(path: string, revision: string, timeout: number) {
@@ -148,10 +160,11 @@ export async function runReviewedFetch(path: string, revision: string, timeout: 
   }
 }
 
-export async function fetchUpstream(path: string, branch: string, timeout: number, expected?: string) {
+export async function fetchUpstream(path: string, branch: string, timeout: number, expected?: string, expectedHead?: string) {
   const config = await fetchConfig(path)
   if (!config || config.branch !== branch || (expected && config.key !== expected)) return null
   const refs = await checkRefs(path, config, true)
+  if (expectedHead && refs?.[0].head !== expectedHead) return null
   if (!refs) throw new Error("git fetch: upstream unavailable")
   if (!await download(path, config, refs, timeout)) return null
   return remotes + refs[0].tracking

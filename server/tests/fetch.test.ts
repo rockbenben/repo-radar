@@ -69,3 +69,31 @@ it("refuses destinations outside remote-tracking branches and ambiguous remotes"
   git(path, "remote", "set-url", "--add", "origin", bare + "/.")
   expect(await previewFetch(path, "test")).toEqual({ repoId: "test", error: "fetchUnavailable" })
 })
+
+it.each(["url", "mapping", "concurrent update"])("protects the tracking branch during pull after a mid-transfer %s change", async change => {
+  const { path, bare } = setup()
+  git(path, "config", "branch.main.remote", "origin")
+  git(path, "config", "branch.main.merge", "refs/heads/main")
+  git(path, "update-ref", "refs/remotes/origin/main", "HEAD")
+  const before = git(path, "show-ref")
+  const preview = await gitOps.previewPull(path, "test")
+  if ("error" in preview) throw new Error(preview.error)
+  const download = gitOps.runGitWithInput
+  const spy = vi.spyOn(gitOps, "runGitWithInput").mockImplementationOnce(async (...args) => {
+    const result = await download(...args)
+    if (change === "url") git(path, "remote", "set-url", "origin", bare + "/.")
+    if (change === "mapping") git(path, "config", "--replace-all", "remote.origin.fetch", "+refs/heads/*:refs/remotes/wrong/*")
+    if (change === "concurrent update") git(path, "update-ref", "refs/remotes/origin/main", `${preview.head}~1`)
+    return result
+  })
+  onTestFinished(() => spy.mockRestore())
+  const result = await gitOps.runRepoAction(path, "pull", preview.revision)
+  expect(git(path, "show", `${preview.head}:a.txt`)).toBe("2")
+  if (change === "concurrent update") {
+    expect(git(path, "rev-parse", "origin/main")).toBe(git(bare, "rev-parse", "main~1"))
+    expect(git(path, "rev-parse", "HEAD")).toBe(git(path, "rev-parse", "origin/keep"))
+  } else {
+    expect(git(path, "show-ref")).toBe(before)
+  }
+  expect(result).toEqual({ ok: false, message: "pullChanged" })
+})

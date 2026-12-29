@@ -27,6 +27,11 @@ Full scans read local Git state. Set **Remote refresh interval (minutes)** to fe
 branch's upstream in the background, including in repositories with local changes. This timer runs
 independently of periodic scans. Manual **Fetch** refreshes the selected repository on demand.
 
+Manual and batch pulls use the same protected fetch for the reviewed upstream only.
+If the remote address, fetch mappings or upstream commit changes before the download,
+the pull stops. The app rechecks the configuration after downloading and before writing
+the tracking branch. Concurrent updates to that branch are preserved.
+
 Manual and batch fetches show the selected remote and each source branch, tracking
 branch and commit ID before you confirm. Scheduled fetches check only the current
 branch’s upstream. Both paths download objects first and recheck the remote URL and
