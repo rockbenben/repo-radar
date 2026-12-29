@@ -930,6 +930,13 @@ function formatDiffPreview({ stdout, stdoutTruncated }: GitCapture): string {
   return `${stdout.replace(/[\uD800-\uDBFF]$/u, "")}\n… (diff 已截断)`
 }
 
+export async function mergeTreeDiff(path: string, head: string, tree: string, env: Record<string, string>) {
+  const result = await runGitWithOptions(path, [
+    ...QUOTE_PATH_OFF, "--no-optional-locks", "diff", ...NO_COLOR, "--no-ext-diff", "--no-textconv", head, tree, "--",
+  ], { maxOutputChars: DIFF_MAX_CHARS, extraEnv: env })
+  return formatDiffPreview(result)
+}
+
 export async function recentCommitDiff(path: string, hash: string): Promise<string | null> {
   const history = await runGit(path, ["--no-optional-locks", "rev-list", RECENT_COMMIT_LIMIT, "--ignore-missing", "--parents", "HEAD", "--"])
   const entry = splitLines(history).map(line => line.split(" ")).find(([id]) => id === hash)

@@ -3,7 +3,7 @@ import { access, mkdir, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { GitError, runGit } from "./git"
 
-const hooks = ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "post-index-change", "reference-transaction"]
+const hooks = ["pre-commit", "pre-merge-commit", "prepare-commit-msg", "commit-msg", "post-commit", "post-index-change", "reference-transaction"]
 const header = `#!/bin/sh
 unset GIT_CONFIG_PARAMETERS
 `
@@ -26,7 +26,7 @@ const guard = `if test "$1" = prepared; then
 fi
 `
 
-export async function commitSnapshot(path: string, message: string, tree: string, env: Record<string, string>, timeout: number) {
+export async function commitSnapshot(path: string, message: string, tree: string, env: Record<string, string>, timeout: number, merge = false) {
   const { stdout } = await runGit(path, ["rev-parse", "--git-path", "hooks"])
   const original = resolve(path, stdout.replace(/\r?\n$/, ""))
   const active = await Promise.all(hooks.map(async name => {
@@ -39,14 +39,15 @@ export async function commitSnapshot(path: string, message: string, tree: string
     }
   }))
   const args = ["commit", "-m", message]
-  if (!active.some(Boolean)) return runGit(path, args, timeout, env)
+  if (!merge && !active.some(name => name && name !== "pre-merge-commit")) return runGit(path, args, timeout, env)
   const dir = dirname(env.GIT_INDEX_FILE)
   const proxy = join(dir, "hooks")
   await mkdir(proxy)
   for (const name of hooks) {
     const check = name === "reference-transaction" ? guard : ""
-    const forward = active.includes(name) ? `exec "$RR_HOOKS/${name}" "$@"\n` : "exit 0\n"
-    if (check || active.includes(name)) await writeFile(join(proxy, name), header + check + forward, { mode: 0o755 })
+    const originalName = merge && name === "pre-commit" && active.includes("pre-merge-commit") ? "pre-merge-commit" : name
+    const forward = active.includes(originalName) ? `exec "$RR_HOOKS/${originalName}" "$@"\n` : "exit 0\n"
+    if (check || active.includes(originalName)) await writeFile(join(proxy, name), header + check + forward, { mode: 0o755 })
   }
   try {
     return await runGit(path, ["-c", `core.hooksPath=${proxy}`, ...args], timeout, {

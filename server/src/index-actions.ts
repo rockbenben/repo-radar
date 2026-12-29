@@ -55,6 +55,18 @@ async function readStatus(path: string, gitDir: string): Promise<IndexState> {
   return state
 }
 
+export async function previewEnvironment(dir: string, commonDir: string) {
+  const objects = join(dir, "objects")
+  await mkdir(objects)
+  return {
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: "core.hooksPath",
+    GIT_CONFIG_VALUE_0: join(dir, "no-hooks"),
+    GIT_OBJECT_DIRECTORY: objects,
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(join(commonDir, "objects")),
+  }
+}
+
 // Preview objects stay outside the repo. For commits, hold Git’s index lock until
 // the exact private index checked by write-tree has been committed and installed.
 export async function withSnapshot<T>(
@@ -76,14 +88,7 @@ export async function withSnapshot<T>(
     }
     const state = await readStatus(path, gitDir)
     if (state.conflicted.length || (state.merging && scope === "all")) return await use(state, {})
-    if (!writing) {
-      env.GIT_CONFIG_COUNT = "1"
-      env.GIT_CONFIG_KEY_0 = "core.hooksPath"
-      env.GIT_CONFIG_VALUE_0 = join(dir, "no-hooks")
-      env.GIT_OBJECT_DIRECTORY = join(dir, "objects")
-      await mkdir(env.GIT_OBJECT_DIRECTORY)
-      env.GIT_ALTERNATE_OBJECT_DIRECTORIES = JSON.stringify(join(commonDir, "objects"))
-    }
+    if (!writing) Object.assign(env, await previewEnvironment(dir, commonDir))
     try {
       await copyFile(index, env.GIT_INDEX_FILE)
     } catch (err) {

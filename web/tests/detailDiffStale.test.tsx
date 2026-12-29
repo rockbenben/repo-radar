@@ -525,3 +525,60 @@ it("暂存文件被替换时关闭旧预览并保留提交信息，重试后如�
   await waitFor(() => expect(log).toHaveBeenLastCalledWith(false, expect.stringContaining("已提交，推送失败：offline")))
   expect(revisions).toEqual(["previous", "v2"])
 })
+
+it.each([false, true])("仅在明确选择合并并提交时发送预览树 (auto=%s)", async auto => {
+  const posts: unknown[] = []
+  const log = vi.fn()
+  const source = "feat/a+b"
+  const request = { source, target: "main", head: "aaa", tip: "bbb" }
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/index")) return Response.json({ ...emptyIndex, merging: !!posts.length, staged: posts.length ? ["a.ts"] : [] })
+    if (url.endsWith("/merge-preview?source=feat%2Fa%2Bb&target=main&head=aaa")) {
+      return Response.json({ tip: "bbb", tree: "preview-tree", diff: "+incoming" })
+    }
+    if (url.endsWith("/merge")) {
+      posts.push(JSON.parse(String(init?.body)))
+      return Response.json({ result: { ok: !auto, message: auto ? "merge.changed" : "merge.pending" } })
+    }
+    return Response.json({ branches: ["main", source], remoteBranches: [], recentCommits: [], stashes: [], days: [] })
+  }))
+  render(panel(stub(dirty(0)), log))
+  const toggle = screen.getByRole("button", { name: /切换分支/ })
+  await waitFor(() => expect(toggle.hasAttribute("disabled")).toBe(false))
+  fireEvent.click(toggle)
+  fireEvent.click(await screen.findByRole("button", { name: "合并 · feat/a+b → main" }))
+  await screen.findByText("+incoming")
+  const check = screen.getByRole("checkbox", { name: /合并并提交/ }) as HTMLInputElement
+  expect(check.checked).toBe(false)
+  if (auto) fireEvent.click(check)
+  fireEvent.click(screen.getByRole("button", { name: auto ? /合并并提交/ : /^合\s*并$/ }))
+  await screen.findByDisplayValue("Merge branch 'feat/a+b' into main")
+  expect(posts).toEqual([auto ? { ...request, tree: "preview-tree" } : request])
+  expect(log).toHaveBeenCalledWith(!auto, expect.stringContaining("feat/a+b → main"))
+  if (auto) expect(screen.getByRole("alert").textContent).toContain("自动提交已停止")
+})
+
+it("无自动合并预览时只能手动合并，来源变化时提示重新预览", async () => {
+  const posts: unknown[] = []
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/index")) return Response.json(emptyIndex)
+    if (url.includes("/merge-preview?")) return Response.json({ tip: "old" })
+    if (url.endsWith("/merge")) {
+      posts.push(JSON.parse(String(init?.body)))
+      return Response.json({ result: { ok: false, message: "merge.stale" } })
+    }
+    return Response.json({ branches: ["main", "feature"], remoteBranches: [], recentCommits: [], stashes: [], days: [] })
+  }))
+  render(panel(stub(dirty(0))))
+  const toggle = screen.getByRole("button", { name: /切换分支/ })
+  await waitFor(() => expect(toggle.hasAttribute("disabled")).toBe(false))
+  fireEvent.click(toggle)
+  fireEvent.click(await screen.findByRole("button", { name: "合并 · feature → main" }))
+  const action = await screen.findByRole("button", { name: /^合\s*并$/ })
+  await waitFor(() => expect(action.hasAttribute("disabled")).toBe(false))
+  expect(screen.queryByRole("checkbox", { name: /合并并提交/ })).toBeNull()
+  fireEvent.click(action)
+  await screen.findByText(/分支或合并结果已变化/)
+  expect(screen.queryByLabelText(/提交信息/)).toBeNull()
+  expect(posts).toEqual([{ source: "feature", target: "main", head: "aaa", tip: "old" }])
+})

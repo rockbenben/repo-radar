@@ -1,5 +1,5 @@
 import { type Context, Hono } from "hono"
-import { mergeBranch } from "./branch-merge"
+import { mergeBranch, previewMerge } from "./branch-merge"
 import { type Config, checkMinutes, INVALID_WORKLOG_EXPORT_PATH, loadConfig, mergeConfig, saveConfig, validateConfigPatch } from "./config"
 import { readConflict, saveConflict } from "./conflict-file"
 import { WsHub } from "./events"
@@ -288,6 +288,14 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
     if (!repo) return c.json({ error: "repo not found" }, 404)
     // ?basic=1：卡片「⋯」预览只要最近提交，跳过 stash/分支的重活
     return c.json(await getRepoDetail(repo.path, c.req.query("basic") === "1"))
+  })
+
+  app.get("/api/repos/:id/merge-preview", async (c) => {
+    const repo = store.get(c.req.param("id"))
+    if (!repo) return c.json({ error: "repo not found" }, 404)
+    c.header("Cache-Control", "no-store")
+    const preview = await withRepoTarget(repo, path => previewMerge(path, c.req.query()))
+    return preview ? c.json(preview) : c.json({ error: "merge.blocked" }, 409)
   })
 
   app.get("/api/repos/:id/diff", async (c) => {

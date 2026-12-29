@@ -16,6 +16,7 @@ import { DiffLines } from "./DiffLines"
 import { GithubPanel } from "./GithubPanel"
 import { Heatmap } from "./Heatmap"
 import { type IndexAction, IndexPanel } from "./IndexPanel"
+import { MergeDialog, type MergeTarget } from "./MergeDialog"
 import { RemotePanel } from "./RemotePanel"
 import { modifier } from "./ShortcutHelp"
 import { StashActions } from "./StashActions"
@@ -80,6 +81,8 @@ export function DetailPanel({
   const [conflictFile, setConflictFile] = useState<{ file: string; files: string[]; selectAll?: boolean } | null>(null)
   const [indexWrite, setIndexWrite] = useState<{ action: IndexAction; file: string } | null>(null)
   const [mergeBusy, setMergeBusy] = useState(false)
+  const [mergeTarget, setMergeTarget] = useState<MergeTarget | null>(null)
+  const [mergeError, setMergeError] = useState("")
   const [scope, setScope] = useState<"staged" | "all" | null>(null)
   const conflicts = index?.conflicted.length ?? repo.dirty.conflicted
   const merging = !!index?.merging
@@ -190,6 +193,7 @@ export function DetailPanel({
         if (data.code === "pushFailed") onLog(false, `${log} · ${toast}`)
         else onLog(true, log + (data.code === "committedPushed" ? t("msg.commitPush") : ""))
         setCommitMsg("")
+        setMergeError("")
         setScope(null)
         setPushToo(false)
         closeDiff()
@@ -234,45 +238,37 @@ export function DetailPanel({
 
   const confirmMerge = (source: string) => {
     if (!index?.head || !repo.branch || writing || merging) return
-    const target = repo.branch
-    modal.confirm({
-      centered: true,
-      className: "rr-confirm",
-      focusable: { autoFocusButton: "cancel" },
-      title: t("merge.title"),
-      content: (
-        <div className="rr-form">
-          {repoTarget}
-          <div dir="ltr" className="rr-merge-flow"><bdi>{source}</bdi> → <bdi>{target}</bdi></div>
-          <div>{t("merge.hint")}</div>
-        </div>
-      ),
-      okText: t("merge.action"),
-      cancelText: t("modal.cancel"),
-      onOk: async () => {
-        setMergeBusy(true)
-        try {
-          const result = await postResult("merge", { source, target, head: index.head })
-          const key = result.message.startsWith("merge.") ? result.message : "merge.failed"
-          const text = t(key)
-          onLog(result.ok, `${repo.name} · ${source} → ${target} · ${text}`)
-          if (key === "merge.conflict") message.warning(text)
-          else if (result.ok) message.success(text)
-          else message.error(text)
-          if (result.ok || key === "merge.conflict") {
-            setBranchesOpen(false)
-            if (key === "merge.pending" || key === "merge.conflict") {
-              setScope("staged")
-              setPushToo(false)
-              setCommitMsg(current => current || `Merge branch '${source}' into ${target}`)
-            }
-          }
-          await Promise.all([refreshIndex(), refreshDetail()])
-        } finally {
-          setMergeBusy(false)
-        }
-      },
-    })
+    setMergeError("")
+    setMergeTarget({ source, target: repo.branch, head: index.head })
+  }
+
+  const doMerge = async (options: { tip?: string; tree?: string }) => {
+    if (!mergeTarget || mergeBusy) return
+    const { source, target } = mergeTarget
+    setMergeBusy(true)
+    try {
+      const result = await postResult("merge", { ...mergeTarget, ...options })
+      const key = result.message.startsWith("merge.") ? result.message : "merge.failed"
+      const text = t(key)
+      onLog(result.ok, `${repo.name} · ${source} → ${target} · ${text}`)
+      const pending = key === "merge.pending" || key === "merge.conflict" || key === "merge.changed"
+      if (result.ok) message.success(text)
+      else if (key === "merge.conflict") message.warning(text)
+      else setMergeError(key)
+      if (result.ok || pending) {
+        setBranchesOpen(false)
+        closeDiff()
+      }
+      if (pending) {
+        setScope("staged")
+        setPushToo(false)
+        setCommitMsg(current => current || `Merge branch '${source}' into ${target}`)
+      }
+      await Promise.all([refreshIndex(), refreshDetail()])
+    } finally {
+      setMergeBusy(false)
+      setMergeTarget(null)
+    }
   }
 
   const confirmPrune = () => {
@@ -643,6 +639,8 @@ export function DetailPanel({
             onMerge={index?.head ? confirmMerge : undefined}
             onCreate={() => setNewBranchOpen(true)} onPrune={confirmPrune} />
         )}
+        {branchesOpen && mergeError && mergeError !== "merge.changed" &&
+          <div role="alert" className="rr-merge-status">{t(mergeError)}</div>}
         {(indexCount > 0 || merging || indexResult.status === "error") && (
           <section className="rr-working-tree">
             <div className="rr-d-section-head">
@@ -655,7 +653,9 @@ export function DetailPanel({
             </div>
             {indexResult.status === "loading" && <StatePanel compact kind="loading" title={t("common.loading")} />}
             {indexResult.status === "error" && <StatePanel compact kind="error" title={t("detail.readFail", { err: indexResult.error })} />}
-            {merging && !conflicts && <div role="status" className="rr-merge-status">{t("merge.pending")}</div>}
+            {merging && !conflicts && (mergeError === "merge.changed"
+              ? <div role="alert" className="rr-merge-status">{t(mergeError)}</div>
+              : <div role="status" className="rr-merge-status">{t("merge.pending")}</div>)}
             {index && <IndexPanel index={index} busy={writing} pending={indexWrite} onChange={updateIndex}
               onResolve={(file, selectAll) => setConflictFile({ file, files: index.conflicted, selectAll })} onEditor={() => onOpen(repo.id, "editor")} />}
             {!conflicts && <div className="rr-commit-scope">
@@ -886,6 +886,8 @@ export function DetailPanel({
         </div>
       </div>
 
+      {mergeTarget && <MergeDialog repoId={repo.id} repoTarget={repoTarget} request={mergeTarget} busy={mergeBusy}
+        onCancel={() => setMergeTarget(null)} onMerge={doMerge} />}
       {conflictFile && (
         <ConflictEditor repoId={repo.id} {...conflictFile}
           onClose={() => setConflictFile(null)} onExternal={() => onOpen(repo.id, "editor")}

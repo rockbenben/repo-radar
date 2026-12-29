@@ -21,4 +21,5 @@
 .rr-merge-flow bdi{font:600 14px var(--mono);overflow-wrap:anywhere}
 .rr-merge-flow bdi:last-child{color:var(--sig)}
 .rr-merge-status{color:var(--sig);padding:9px 12px;font-size:13px;border-radius:8px;background:var(--accent-soft);margin-bottom:12px}
+.rr-merge-status[role="alert"]{color:var(--chip-c-fg);background:rgba(var(--crit-rgb),.08)}
 @media(max-width:760px){.rr-index-columns{grid-template-columns:minmax(0,1fr)}}
