@@ -1,6 +1,7 @@
 import { type Context, Hono } from "hono"
 import { mergeBranch } from "./branch-merge"
 import { type Config, checkMinutes, INVALID_WORKLOG_EXPORT_PATH, loadConfig, mergeConfig, saveConfig, validateConfigPatch } from "./config"
+import { readConflict, saveConflict } from "./conflict-file"
 import { WsHub } from "./events"
 import { ACTION_ARGS, commitRepo, createBranch, createStash, deleteBranches, discardChanges, dropStashes, getMergedMainBranches, getRepoDetail, getRepoDiff, listStashes, type RepoAction, recentCommitDiff, repoId, stashAction, stashDiff, switchBranch } from "./git"
 import { getGithubStatus, githubRemoteUrl, githubSlug } from "./github"
@@ -295,13 +296,29 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
     return c.json(await getRepoDiff(repo.path, c.req.query("scope") === "staged"))
   })
 
+  app.get("/api/repos/:id/conflict", async (c) => {
+    const repo = store.get(c.req.param("id"))
+    if (!repo) return c.json({ error: "repo not found" }, 404)
+    const file = c.req.query("file")
+    if (!file) return c.json({ error: "index.stale" }, 400)
+    c.header("Cache-Control", "no-store")
+    return withRepoTarget(repo, async path => {
+      try {
+        return c.json(await readConflict(path, file))
+      } catch (err) {
+        const code = err instanceof Error ? err.message : ""
+        return c.json({ error: ["conflict.unsupported", "index.stale"].includes(code) ? code : "index.failed" })
+      }
+    })
+  })
+
   app.get("/api/repos/:id/index", async (c) => {
     const repo = store.get(c.req.param("id"))
     if (!repo) return c.json({ error: "repo not found" }, 404)
     return c.json(await withRepoTarget(repo, readIndex))
   })
 
-  for (const [endpoint, apply] of [["index", changeIndex], ["merge", mergeBranch]] as const) {
+  for (const [endpoint, apply] of [["index", changeIndex], ["merge", mergeBranch], ["conflict", saveConflict]] as const) {
     app.post(`/api/repos/:id/${endpoint}`, (c) =>
       mutateRepo(c, async (repo) => {
         const body = await jsonBody(c)

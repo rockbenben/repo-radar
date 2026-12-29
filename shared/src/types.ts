@@ -151,6 +151,17 @@ export interface StashEntry {
   deletions: number
 }
 
+export interface ConflictFile {
+  file: string
+  base: string
+  ours: string
+  theirs: string
+  working: string
+  diff3?: string
+  revision: string
+  markerSize: number
+}
+
 export interface IndexState {
   staged: string[]
   unstaged: string[]

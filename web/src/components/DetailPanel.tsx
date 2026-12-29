@@ -11,6 +11,7 @@ import { relativeTime } from "../lib/time"
 import type { CommitResult, HeatmapResponse, IndexState, RepoDetail, RepoDiff, RepoStatus, StashEntry } from "../types"
 import { BranchPanel } from "./BranchPanel"
 import { CommitHistory } from "./CommitHistory"
+import { ConflictEditor } from "./ConflictEditor"
 import { DiffLines } from "./DiffLines"
 import { GithubPanel } from "./GithubPanel"
 import { Heatmap } from "./Heatmap"
@@ -75,6 +76,7 @@ export function DetailPanel({
   const [diffOpen, setDiffOpen] = useState(false)
   const { result: indexResult, retry: refreshIndex } = usePanelData<IndexState>(`/api/repos/${repo.id}/index`)
   const index = indexResult.status === "ready" && indexResult.data?.conflicted ? indexResult.data : null
+  const [conflictFile, setConflictFile] = useState<string | null>(null)
   const [indexWrite, setIndexWrite] = useState<{ action: IndexAction; file: string } | null>(null)
   const [mergeBusy, setMergeBusy] = useState(false)
   const [scope, setScope] = useState<"staged" | "all" | null>(null)
@@ -544,7 +546,7 @@ export function DetailPanel({
   const titleName = nameMatch ? nameMatch[2] : (repo.displayName ?? repo.name)
   const sev = severityClass[repoSeverity(repo)]
   const stashSection = useRef<HTMLElement>(null)
-  const writing = mergeBusy || !!indexWrite || committing || stashing || discarding || switching || creatingBranch || pruning || !!syncing || !!stashBusy
+  const writing = !!conflictFile || mergeBusy || !!indexWrite || committing || stashing || discarding || switching || creatingBranch || pruning || !!syncing || !!stashBusy
   const canCommit = !!index && !writing && !conflicts && !!commitMsg.trim() && index.branch === repo.branch &&
     (merging || index.staged.length > 0 || (!stagedOnly && (index.unstaged.length > 0 || index.untracked.length > 0)))
   const indexCount = index ? index.staged.length + index.unstaged.length + index.untracked.length + index.conflicted.length : changes
@@ -644,7 +646,7 @@ export function DetailPanel({
             {indexResult.status === "error" && <StatePanel compact kind="error" title={t("detail.readFail", { err: indexResult.error })} />}
             {merging && !conflicts && <div role="status" className="rr-merge-status">{t("merge.pending")}</div>}
             {index && <IndexPanel index={index} busy={writing} pending={indexWrite} onChange={updateIndex}
-              onEditor={() => onOpen(repo.id, "editor")} />}
+              onResolve={setConflictFile} onEditor={() => onOpen(repo.id, "editor")} />}
             {!conflicts && <div className="rr-commit-scope">
               <Segmented<"staged" | "all"> aria-label={t("index.scope")} disabled={writing || merging || !index}
                 options={[{ value: "staged", label: t("index.stagedOnly") }, { value: "all", label: t("index.all") }]}
@@ -873,6 +875,17 @@ export function DetailPanel({
         </div>
       </div>
 
+      {conflictFile && (
+        <ConflictEditor key={conflictFile} repoId={repo.id} file={conflictFile}
+          onClose={() => setConflictFile(null)} onExternal={() => onOpen(repo.id, "editor")}
+          onSaved={() => {
+            onLog(true, `${repo.name} · ${conflictFile} · ${t("conflict.saved")}`)
+            setConflictFile(null)
+            setScope("staged")
+            closeDiff()
+            void refreshIndex()
+          }} />
+      )}
       {stashDiffNode}
 
       <Modal

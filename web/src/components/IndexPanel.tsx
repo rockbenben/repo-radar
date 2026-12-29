@@ -5,12 +5,13 @@ import "./IndexPanel.css"
 
 export type IndexAction = "stage" | "unstage" | "resolve"
 
-export function IndexPanel({ index, busy, pending, onChange, onEditor }: {
+export function IndexPanel({ index, busy, pending, onChange, onEditor, onResolve }: {
   index: IndexState
   busy: boolean
   pending: { action: IndexAction; file: string } | null
   onChange: (action: IndexAction, file: string) => void
   onEditor: () => void
+  onResolve: (file: string) => void
 }) {
   const t = useT()
   const rows = (files: string[], action: IndexAction, untracked = false) => files.map(file => {
@@ -19,6 +20,10 @@ export function IndexPanel({ index, busy, pending, onChange, onEditor }: {
       <div className="rr-index-file" key={file}>
         {untracked && <small>{t("git.untracked")}</small>}
         <bdi dir="ltr" title={file}>{file}</bdi>
+        {action === "resolve" && (
+          <Button type="primary" size="small" disabled={busy} aria-label={`${t("conflict.open")} · ${file}`}
+            onClick={() => onResolve(file)}>{t("conflict.open")}</Button>
+        )}
         <Button size="small" disabled={busy} loading={pending?.file === file && pending.action === action}
           aria-label={`${label} · ${file}`} onClick={() => onChange(action, file)}>
           <span aria-hidden="true">{action === "stage" ? "+" : action === "unstage" ? "−" : "✓"}</span>{label}
