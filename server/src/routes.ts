@@ -354,7 +354,7 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
     let options: Parameters<typeof commitRepo>[3]
     if (scope !== undefined || revision !== undefined) {
       if ((scope !== "all" && scope !== "staged") || (branch !== null && typeof branch !== "string") ||
-          ((scope === "all" || revision !== undefined) && typeof revision !== "string") ||
+          typeof revision !== "string" || !revision ||
           (head !== null && typeof head !== "string")) return c.json({ error: "invalid commit scope" }, 400)
       options = { scope, branch, head, revision }
     }

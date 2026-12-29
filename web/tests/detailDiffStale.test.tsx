@@ -425,7 +425,7 @@ it("只提交暂存内容，取消最后一项后不会自动扩大提交范围"
       }
       return Response.json({ ...emptyIndex, staged: staged ? ["a.ts"] : [], unstaged: staged ? ["b.ts"] : ["b.ts", "a.ts"] })
     }
-    if (url.endsWith("/diff?scope=staged")) return Response.json({ diff: "+staged change", untracked: [] })
+    if (url.endsWith("/diff?scope=staged")) return Response.json({ diff: "+staged change", untracked: [], revision: "staged" })
     return Response.json({ branches: [], remoteBranches: [], recentCommits: [], stashes: [], days: [] })
   }))
   render(panel(stub({ ...dirty(1), staged: 1 })))
@@ -465,6 +465,36 @@ it("冲突解决前阻止快捷提交，标记解决后只提交合并暂存区"
   ]))
 })
 
+it("暂存区预览缺少版本时禁止提交，重试并收起后仍提交预览的版本", async () => {
+  let retry = false
+  const posts: unknown[] = []
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/index")) return Response.json({ ...emptyIndex, staged: ["a.ts"] })
+    if (url.endsWith("/diff?scope=staged")) return Response.json({
+      diff: "+staged", untracked: [], revision: retry ? "reviewed" : undefined,
+    })
+    if (init?.method === "POST") {
+      posts.push(JSON.parse(String(init.body)))
+      return Response.json({ ok: true })
+    }
+    return Response.json({ branches: [], remoteBranches: [], recentCommits: [], stashes: [], days: [] })
+  }))
+  render(panel(stub({ ...dirty(0), staged: 1 })))
+  await screen.findByRole("button", { name: "取消暂存 · a.ts" })
+  const input = screen.getByLabelText(/提交信息/)
+  fireEvent.change(input, { target: { value: "Review" } })
+  fireEvent.click(screen.getByText("查看 diff"))
+  await screen.findByText(/仓库状态已变化/)
+  fireEvent.keyDown(input, { key: "Enter", ctrlKey: true })
+  expect(posts).toEqual([])
+  retry = true
+  fireEvent.click(screen.getByRole("button", { name: "重试" }))
+  await screen.findByText("+staged")
+  fireEvent.click(screen.getByText("收起 diff"))
+  fireEvent.keyDown(input, { key: "Enter", ctrlKey: true })
+  await waitFor(() => expect(posts).toEqual([expect.objectContaining({ scope: "staged", revision: "reviewed" })]))
+})
+
 it("暂存文件被替换时关闭旧预览并保留提交信息，重试后如实记录推送失败", async () => {
   const log = vi.fn()
   const revisions: string[] = []
@@ -472,7 +502,7 @@ it("暂存文件被替换时关闭旧预览并保留提交信息，重试后如�
     if (url.endsWith("/index")) return Response.json({
       ...emptyIndex, staged: [revisions.length ? "b.ts" : "a.ts"], revision: revisions.length ? "v2" : "v1",
     })
-    if (url.endsWith("/diff?scope=staged")) return Response.json({ diff: "+previous", untracked: [] })
+    if (url.endsWith("/diff?scope=staged")) return Response.json({ diff: "+previous", untracked: [], revision: "previous" })
     if (init?.method === "POST") {
       revisions.push(JSON.parse(String(init.body)).revision)
       return Response.json(revisions.length === 1
@@ -493,5 +523,5 @@ it("暂存文件被替换时关闭旧预览并保留提交信息，重试后如�
   expect(screen.queryByText("+previous")).toBeNull()
   fireEvent.keyDown(screen.getByDisplayValue("One"), { key: "Enter", ctrlKey: true })
   await waitFor(() => expect(log).toHaveBeenLastCalledWith(false, expect.stringContaining("已提交，推送失败：offline")))
-  expect(revisions).toEqual(["v1", "v2"])
+  expect(revisions).toEqual(["previous", "v2"])
 })

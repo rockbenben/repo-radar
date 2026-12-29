@@ -131,7 +131,7 @@ export function DetailPanel({
       if (!r.ok) throw new Error(`HTTP ${r.status}`)
       const d = (await r.json()) as RepoDiff
       if (seq !== diffReq.current) return
-      if (!diffStaged && !conflicts && !d.revision) throw new Error(t("index.stale"))
+      if (!conflicts && !d.revision) throw new Error(t("index.stale"))
       setDiff(d)
       setPreviewRevision(d.revision)
     } catch (err) {

@@ -858,7 +858,9 @@ describe("api", () => {
       const preview = await (await t.app.request(`${base}/diff?scope=staged`)).json() as RepoDiff
       expect(preview.diff).toContain("only this")
       expect(preview.untracked).toEqual([])
-      const { revision } = await (await t.app.request(`${base}/index`)).json() as IndexState
+      const { revision } = preview
+      expect(revision).toBeTruthy()
+      expect((await post("commit", { message: "One", scope: "staged" })).status).toBe(400)
       git(t.repo, "reset", "--", "one.txt")
       git(t.repo, "add", "two.txt")
       const commit = { message: "One", scope: "staged", revision }

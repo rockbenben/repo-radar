@@ -15,10 +15,10 @@ async function mergeActive(gitDir: string): Promise<boolean> {
   }
 }
 
-export async function readStatus(path: string, gitDir?: string): Promise<IndexState> {
+async function readStatus(path: string, gitDir: string): Promise<IndexState> {
   const [{ stdout }, merging] = await Promise.all([
     runGit(path, ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--no-renames", "-z", "--untracked-files=all"]),
-    gitDir ? mergeActive(gitDir) : readWorktree(path).then(location => mergeActive(location.gitDir)),
+    mergeActive(gitDir),
   ])
   const state: IndexState = {
     revision: "",
@@ -58,7 +58,7 @@ export async function readStatus(path: string, gitDir?: string): Promise<IndexSt
 // Preview objects stay outside the repo. For commits, hold Git’s index lock until
 // the exact private index checked by write-tree has been committed and installed.
 export async function withSnapshot<T>(
-  path: string, mode: "preview" | "commit",
+  path: string, mode: "preview" | "commit", scope: "all" | "staged",
   use: (state: IndexState, env: Record<string, string>, tree?: string) => Promise<T>,
 ): Promise<T> {
   const { gitDir, commonDir } = await readWorktree(path)
@@ -75,7 +75,7 @@ export async function withSnapshot<T>(
       await handle.close()
     }
     const state = await readStatus(path, gitDir)
-    if (state.conflicted.length || state.merging) return await use(state, {})
+    if (state.conflicted.length || (state.merging && scope === "all")) return await use(state, {})
     if (!writing) {
       env.GIT_CONFIG_COUNT = "1"
       env.GIT_CONFIG_KEY_0 = "core.hooksPath"
@@ -89,9 +89,11 @@ export async function withSnapshot<T>(
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT" || state.head) throw err
     }
-    await runGit(path, ["add", "-A"], 120_000, env)
-    const tree = (await runGit(path, ["write-tree"], undefined, env)).stdout.trim()
-    state.revision += `.${tree}`
+    if (scope === "all") await runGit(path, ["add", "-A"], 120_000, env)
+    const tree = (await runGit(path, ["-c", `core.hooksPath=${join(dir, "no-hooks")}`, "write-tree"], undefined, env)).stdout.trim()
+    state.revision = scope === "staged"
+      ? `${state.revision.split(".")[0]}.staged.${tree}`
+      : `${state.revision}.${tree}`
     const result = await use(state, env, tree)
     if (writing) await rename(env.GIT_INDEX_FILE, index)
     return result
@@ -102,11 +104,11 @@ export async function withSnapshot<T>(
 }
 
 export function readIndex(path: string): Promise<IndexState> {
-  return withSnapshot(path, "preview", async state => state)
+  return withSnapshot(path, "preview", "all", async state => state)
 }
 
 export function matchesRevision(state: IndexState, revision: string, scope: "staged" | "all"): boolean {
-  if (scope === "all") return state.revision === revision
+  if (scope === "all" || revision.includes(".staged.")) return state.revision === revision
   return state.revision.split(".")[0] === revision.split(".")[0]
 }
 
