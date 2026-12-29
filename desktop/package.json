@@ -10,11 +10,11 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
-    "electron": "^45.7.0",
+    "@types/node": "^26.6.12",
+    "electron": "^45.8.2",
     "esbuild": "^0.28.2",
     "typescript": "^5.8.0",
-    "vite": "^8.3.8",
+    "vite": "^8.4.6",
     "vitest": "^4.1.12"
   }
 }
