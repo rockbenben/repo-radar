@@ -845,8 +845,12 @@ async function fetchTrackingBranch(path: string, remote: string, source: string,
   ], timeout, AUTO_PULL_ENV)
 }
 
+type CheckedPull = Extract<PullPreview, { revision: string }>
+
 /** Update just the configured remote-tracking ref. This also works while the worktree is dirty. */
-export async function fetchRemoteUpstream(path: string, branch: string): Promise<string | null> {
+export async function fetchRemoteUpstream(path: string, branch: string, review?: CheckedPull): Promise<string | null> {
+  if (review) return review.branch === branch ? fetchReviewed(path, review.head, review.revision, AUTO_FETCH_TIMEOUT_MS) : null
+
   const branchRef = `refs/heads/${branch}`
   const refs = await runGit(path, [
     "for-each-ref", "--format=%(refname)%09%(upstream)%09%(upstream:remotename)%09%(upstream:remoteref)", "--", branchRef,
@@ -859,28 +863,21 @@ export async function fetchRemoteUpstream(path: string, branch: string): Promise
 }
 
 export async function fastForwardUpstream(
-  path: string, gitDir: string, scanned: RepoStatus, fetched: string, enabled: () => boolean,
+  path: string, gitDir: string, scanned: RepoStatus, tracking: string,
+  review: CheckedPull, enabled: () => boolean,
 ): Promise<boolean> {
-  // Read both tips after fetch; the earlier scan can still show an up-to-date branch.
-  // --symbolic-full-name applies to the final argument, giving the tracking ref as well.
-  const [headOid, upstreamOid, upstream] = splitLines(await runGit(path, [
-    "rev-parse", "--revs-only", "HEAD", "@{upstream}", "--symbolic-full-name", "@{upstream}", "--",
-  ], undefined, AUTO_PULL_ENV))
-  if (upstream !== fetched || headOid === upstreamOid) return false
+  if (review.localHead === review.head || review.localHead !== scanned.lastCommit?.hash || review.branch !== scanned.branch)
+    return false
 
-  // Fetch may take seconds. Recheck local work and branch tracking before writing.
   const status = await readAutoPullStatus(path, gitDir)
   if (
-    !status || status.oid === null || Object.values(status.dirty).some((count) => count !== 0) ||
+    !status || status.oid !== review.localHead || Object.values(status.dirty).some((count) => count !== 0) ||
     status.ahead !== 0 || status.behind <= 0 ||
-    status.branch !== scanned.branch || status.upstream !== scanned.upstream ||
-    !enabled()
+    status.branch !== review.branch || status.upstream !== scanned.upstream ||
+    !await matchesPull(path, tracking, review.head, review.revision) || !enabled()
   ) return false
 
-  // Git checks for overwritten paths at checkout, including ignored files with this flag.
-  await runGit(path, [
-    "-c", "submodule.recurse=false", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--", upstream,
-  ], ACTION_TIMEOUT_MS, AUTO_PULL_ENV)
+  await mergePull(path, review.head)
   return true
 }
 
@@ -921,15 +918,29 @@ export async function previewPull(path: string, repoId: string): Promise<PullPre
   return { repoId, error: "pullUnavailable" }
 }
 
-async function pullReviewed(path: string, revision: string) {
+async function fetchReviewed(path: string, head: string, revision: string, timeout: number) {
   const target = await pullTarget(path).catch(() => null)
-  const head = revision.split(".")[1]
-  if (!target || !head || revision !== pullRevision(target.key, head)) throw new Error("pull.changed")
+  if (!target || !head || revision !== pullRevision(target.key, head)) return null
   const { tracking, remote, source } = target
-  await fetchTrackingBranch(path, remote, source, tracking, ACTION_TIMEOUT_MS)
+  await fetchTrackingBranch(path, remote, source, tracking, timeout)
+  return tracking
+}
+
+async function pullReviewed(path: string, revision: string) {
+  const head = revision.split(".")[1]
+  const tracking = await fetchReviewed(path, head, revision, ACTION_TIMEOUT_MS)
+  if (!tracking || !await matchesPull(path, tracking, head, revision)) throw new Error("pull.changed")
+  return mergePull(path, head)
+}
+
+async function matchesPull(path: string, tracking: string, head: string, revision: string) {
   const fetched = await runGit(path, ["show-ref", "--verify", "--hash", tracking])
-  if (fetched.stdout.trim() !== head || (await pullTarget(path).catch(() => null))?.key !== target.key)
-    throw new Error("pull.changed")
+  if (fetched.stdout.trim() !== head) return false
+  const target = await pullTarget(path).catch(() => null)
+  return target?.tracking === tracking && pullRevision(target.key, head) === revision
+}
+
+function mergePull(path: string, head: string) {
   return runGit(path, [
     "-c", "submodule.recurse=false", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--", head,
   ], ACTION_TIMEOUT_MS, AUTO_PULL_ENV)

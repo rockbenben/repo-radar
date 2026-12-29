@@ -6,7 +6,7 @@ import { createAutomation } from "./automation"
 import { type Config, DEFAULT_CONFIG, loadConfig, saveConfig } from "./config"
 import { DescCache } from "./desc-cache"
 import { WsHub } from "./events"
-import { fastForwardUpstream, fetchRemoteUpstream } from "./git"
+import { fastForwardUpstream, fetchRemoteUpstream, previewPull } from "./git"
 import { getGithubDescription, getGithubInbox, ghAvailable, ghLoggedIn, githubRemoteUrl, githubSlug } from "./github"
 import { InboxCache } from "./inbox-cache"
 import { mapLimit } from "./map-limit"
@@ -552,10 +552,13 @@ export function createBackend(options: BackendOptions): Backend {
               : null
             const planned = action()
             if (planned === null) return
-            const upstream = await fetchRemoteUpstream(path, branch)
-            if (upstream === null) return
+            const preview = planned === "pull" ? await previewPull(path, repo.id) : null
+            const review = preview && "revision" in preview ? preview : undefined
+            if (preview && !action()) return
+            const upstream = await fetchRemoteUpstream(path, branch, review)
+            if (!upstream && !review) return
             try {
-              if (planned === "pull" && await fastForwardUpstream(path, gitDir, repo, upstream, () => action() === "pull")) {
+              if (review && upstream && await fastForwardUpstream(path, gitDir, repo, upstream, review, () => action() === "pull")) {
                 evictRepoStats(repo.id)
               }
             } finally {

@@ -390,6 +390,42 @@ describe("createBackend", () => {
     expect(readFileSync(join(first, "local.env"), "utf8")).toBe("ignored local version")
   }, 120_000) // Five fetch rounds against two real repositories on shared Windows runners.
 
+  it("skips a scheduled fast-forward when the remote URL changes during fetch and retries next tick", async () => {
+    const o = { ...opts(), port: 0 }
+    const repo = makeBehindRepo()
+    const before = git(repo, "rev-parse", "HEAD").trim()
+    const tip = git(repo, "rev-parse", "origin/main").trim()
+    const url = git(repo, "config", "remote.origin.url").trim()
+    git(repo, "update-ref", "refs/remotes/origin/main", before)
+    git(repo, "config", "core.hooksPath", ".git/test-hooks")
+    const dir = join(repo, ".git", "test-hooks")
+    mkdirSync(dir)
+    writeFileSync(join(dir, "reference-transaction"), `#!/bin/sh
+if test "$1" = committed && grep -q ' refs/remotes/origin/main$'; then
+  git config remote.origin.url "$(git config remote.origin.url)/."
+fi
+`, { mode: 0o755 })
+    saveConfig(o.configFile, { ...DEFAULT_CONFIG, manualRepos: [repo], autoPull: true, autoScanMinutes: 0, autoFetchMinutes: 1 })
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    const b = track(createBackend(o))
+    await b.start()
+    await waitForFirstScan(b)
+    async function tick() {
+      vi.advanceTimersByTime(60_000)
+      expect(await drainRepoLocks(30_000)).toBe(true)
+      const res = await fetch(`http://127.0.0.1:${b.port}/api/repos`)
+      return (await res.json() as RepoStatus[])[0]
+    }
+
+    const skipped = await tick()
+    expect(git(repo, "config", "remote.origin.url").trim()).toBe(`${url}/.`)
+    expect(git(repo, "rev-parse", "origin/main").trim()).toBe(tip)
+    expect(git(repo, "rev-parse", "HEAD").trim()).toBe(before)
+    expect(skipped).toMatchObject({ behind: 1, lastCommit: { hash: before } })
+    expect(await tick()).toMatchObject({ behind: 0, lastCommit: { hash: tip } })
+    expect(git(repo, "rev-parse", "HEAD").trim()).toBe(tip)
+  }, 90_000)
+
   it("automatically skips a cached update when the remote branch has disappeared", async () => {
     const o = { ...opts(), port: 0 }
     const repo = makeBehindRepo()

@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, rmdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
-import { fastForwardUpstream, getRepoStatus, GitError, repoId, runGit } from "../src/git"
+import { fastForwardUpstream, fetchRemoteUpstream, getRepoStatus, GitError, previewPull, repoId, runGit } from "../src/git"
 import { cleanupFixtures, git, makeBehindRepo, makeRepo } from "./fixtures"
 
 afterAll(cleanupFixtures)
@@ -11,7 +11,9 @@ it("fast-forwards after rebase state is cleared even with a leftover REBASE_HEAD
   const gitDir = join(repo, ".git")
   const scanned = await getRepoStatus(repo)
   const upstream = "refs/remotes/origin/main"
-  const pull = () => fastForwardUpstream(repo, gitDir, scanned, upstream, () => true)
+  const review = await previewPull(repo, scanned.id)
+  if ("error" in review) throw new Error(review.error)
+  const pull = () => fastForwardUpstream(repo, gitDir, scanned, upstream, review, () => true)
   git(repo, "update-ref", "REBASE_HEAD", "HEAD")
   writeFileSync(join(gitDir, "info", "exclude"), "local.env\n")
   writeFileSync(join(repo, "local.env"), "local work")
@@ -26,6 +28,41 @@ it("fast-forwards after rebase state is cleared even with a leftover REBASE_HEAD
   expect(readFileSync(join(repo, "local.env"), "utf8")).toBe("local work")
   expect(await pull()).toBe(false)
 })
+
+it.each(["remote tip", "local tip", "branch", "tracking ref", "disabled", "late ref move"])(
+  "guards the scheduled fast-forward against a changed %s", async change => {
+    const repo = makeBehindRepo()
+    git(repo, "switch", "-qc", "next", "origin/main")
+    git(repo, "commit", "--allow-empty", "-m", "same tree, newer commit")
+    git(repo, "switch", "-q", "main")
+    if (change === "local tip") git(repo, "push", "origin", "next:main")
+    const scanned = await getRepoStatus(repo)
+    const review = await previewPull(repo, scanned.id)
+    if ("error" in review) throw new Error(review.error)
+    if (change === "remote tip") git(repo, "push", "origin", "next:main")
+    if (change === "local tip") git(repo, "reset", "--hard", "next~1")
+    if (change === "branch") {
+      git(repo, "switch", "-qc", "other")
+      git(repo, "branch", "--set-upstream-to=origin/main")
+    }
+    const before = git(repo, "rev-parse", "HEAD").trim()
+    const tracking = await fetchRemoteUpstream(repo, "main", review)
+    if (change === "local tip" || change === "branch") {
+      expect(tracking).toBeNull()
+      expect(git(repo, "rev-parse", "HEAD").trim()).toBe(before)
+      return
+    }
+    if (!tracking) throw new Error("missing tracking ref")
+    if (change === "tracking ref") git(repo, "update-ref", tracking, "next")
+    const moved = await fastForwardUpstream(repo, join(repo, ".git"), scanned, tracking, review, () => {
+      if (change === "late ref move") git(repo, "update-ref", tracking, "next")
+      return change !== "disabled"
+    })
+    expect(moved).toBe(change === "late ref move")
+    const expected = change === "late ref move" ? review.head : before
+    expect(git(repo, "rev-parse", "HEAD").trim()).toBe(expected)
+  },
+)
 
 describe("runGit", () => {
   it("resolves stdout on success", async () => {
