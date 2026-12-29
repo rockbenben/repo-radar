@@ -1,7 +1,9 @@
 import { join } from "node:path"
-import { type AppDetailsOptions, BrowserWindow, screen, shell } from "electron"
+import { type AppDetailsOptions, BrowserWindow, nativeTheme, screen, shell } from "electron"
 import { TITLE_BAR_THEME, titleBarOverlay } from "./titlebar"
 import { loadState, MIN_HEIGHT, MIN_WIDTH, saveState, type WindowState } from "./window-state"
+
+const WINDOW_BACKGROUND = { light: "#eceff4", dark: "#0b0e15" }
 
 /**
  * 拦下来的导航（will-navigate 拦截的站外跳转、setWindowOpenHandler 拦下的
@@ -17,6 +19,23 @@ export function isAllowedExternalUrl(url: string): boolean {
     return protocol === "http:" || protocol === "https:"
   } catch {
     return false
+  }
+}
+
+/**
+ * The OS may reject opening the default browser (missing association, startup
+ * failure). This is a normal user action, so it must not reach the process-wide
+ * uncaught-exception handler and terminate the desktop app.
+ */
+export async function openExternalIfAllowed(targetUrl: string): Promise<void> {
+  if (!isAllowedExternalUrl(targetUrl)) {
+    console.warn("[repo-radar] External URL protocol denied")
+    return
+  }
+  try {
+    await shell.openExternal(targetUrl)
+  } catch (err) {
+    console.warn("[repo-radar] Failed to open external link:", err instanceof Error ? err.message : String(err))
   }
 }
 
@@ -112,9 +131,11 @@ export function saveWindowState(win: BrowserWindow, stateFile: string): void {
  */
 export function createWindow(options: WindowOptions): BrowserWindow {
   const { url, stateFile, iconPath, isQuitting, hideOnClose } = options
-  const displays = screen.getAllDisplays().map((d) => d.workArea)
+  const primary = screen.getPrimaryDisplay()
+  const displays = [primary.workArea, ...screen.getAllDisplays().filter((d) => d.id !== primary.id).map((d) => d.workArea)]
   const state = loadState(stateFile, displays)
   const integratedTitleBar = process.platform === "win32"
+  const initialMode = nativeTheme.shouldUseDarkColors ? "dark" : "light"
 
   const win = new BrowserWindow({
     x: state.x,
@@ -124,9 +145,10 @@ export function createWindow(options: WindowOptions): BrowserWindow {
     minWidth: MIN_WIDTH,
     minHeight: MIN_HEIGHT,
     show: false, // 等 ready-to-show 再显示，避免白屏闪一下
+    backgroundColor: WINDOW_BACKGROUND[initialMode],
     // 为 Windows 任务栏和 Linux 窗口切换器显式提供窗口图标。
     icon: iconPath,
-    ...(integratedTitleBar && { titleBarStyle: "hidden", titleBarOverlay: titleBarOverlay("dark") }),
+    ...(integratedTitleBar && { titleBarStyle: "hidden", titleBarOverlay: titleBarOverlay(initialMode) }),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -136,8 +158,10 @@ export function createWindow(options: WindowOptions): BrowserWindow {
   })
   // Windows 任务栏组使用 Shell 窗口属性，独立于 BrowserWindow 的 icon。
   if (options.taskbarDetails) win.setAppDetails(options.taskbarDetails)
-  if (state.maximized) win.maximize()
-  win.once("ready-to-show", () => win.show())
+  win.once("ready-to-show", () => {
+    if (state.maximized) win.maximize()
+    win.show()
+  })
 
   // 站内 origin：前端所有 `target="_blank"`/`window.open` 都指向外部链接（GitHub 仓库/PR/issue），
   // 不拦截的话 Electron 默认行为是新建一个没有地址栏/前进后退、却与主窗口共用 session 的裸窗口——
@@ -150,20 +174,14 @@ export function createWindow(options: WindowOptions): BrowserWindow {
       if (
         channel === TITLE_BAR_THEME && frame?.parent === null && isSameOrigin(frame.url, baseUrl) &&
         (mode === "light" || mode === "dark")
-      ) win.setTitleBarOverlay(titleBarOverlay(mode))
+      ) {
+        win.setTitleBarOverlay(titleBarOverlay(mode))
+        win.setBackgroundColor(WINDOW_BACKGROUND[mode])
+      }
     })
   }
-  // 打开外部链接前统一过一遍协议白名单（见 isAllowedExternalUrl 的注释）——
-  // 只放行 http/https，其余记一行日志、直接忽略，不交给 shell.openExternal
-  const openExternalIfAllowed = (targetUrl: string): void => {
-    if (isAllowedExternalUrl(targetUrl)) {
-      void shell.openExternal(targetUrl)
-    } else {
-      console.warn(`[repo-radar] 拒绝打开非 http/https 链接: ${targetUrl}`)
-    }
-  }
   win.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
-    openExternalIfAllowed(targetUrl)
+    void openExternalIfAllowed(targetUrl)
     return { action: "deny" }
   })
   // will-navigate 防的是站内页面被整体导航到外部地址（比如某个 <a> 忘了加 target="_blank"）；
@@ -171,7 +189,7 @@ export function createWindow(options: WindowOptions): BrowserWindow {
   win.webContents.on("will-navigate", (event, targetUrl) => {
     if (!isSameOrigin(targetUrl, baseUrl)) {
       event.preventDefault()
-      openExternalIfAllowed(targetUrl)
+      void openExternalIfAllowed(targetUrl)
     }
   })
 

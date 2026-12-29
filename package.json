@@ -26,6 +26,7 @@
     "lint:fix": "biome check --write .",
     "check:workflows": "node scripts/check-workflow-shell.mjs",
     "bench": "node scripts/bench-scan.mjs",
+    "bench:worklog": "node scripts/bench-worklog.mjs",
     "build": "npm run build -w web && npm run build -w desktop",
     "start": "npm run build && npm run start -w desktop",
     "pack": "npm run build && electron-builder --dir",
@@ -41,6 +42,8 @@
     "electron-updater": "^6.8.12"
   },
   "overrides": {
+    "app-builder-lib": { "tar@^7": "^8.1.3" },
+    "node-gyp": { "tar@^7": "^8.1.3" },
     "js-yaml": "^4.3.2"
   }
 }

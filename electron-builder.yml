@@ -88,4 +88,3 @@ publish:
   # CI 的 build job 一律 --publish never，release 由 publish job 一次性创建并挂全部产物。
   # 别改回让每个 runner 自己发布——四个 runner 并发建 release 会把同一个 tag 建成两条、
   # 产物随机分两半（v1.3.0 漏 dmg、v1.4.0 漏 setup.exe 就是这么来的，而 CI 四条腿全绿）。
-  # 详见 .github/workflows/release.yml 顶部注释。

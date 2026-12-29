@@ -27,40 +27,35 @@ export const DEFAULT_STATE: WindowState = { width: 1280, height: 860, maximized:
 export const MIN_WIDTH = 900
 export const MIN_HEIGHT = 600
 
-const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v)
-
-/** 窗口与某个显示器有交集就算「看得见」——允许部分探出屏幕，那是用户自己拖的 */
-function visibleOn(state: WindowState, displays: Rect[]): boolean {
-  if (!isNum(state.x) || !isNum(state.y)) return false
-  return displays.some(
-    (d) => state.x! < d.x + d.width && state.x! + state.width > d.x && state.y! < d.y + d.height && state.y! + state.height > d.y,
-  )
-}
+const isInt = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v)
 
 export function sanitizeState(saved: unknown, displays: Rect[]): WindowState {
-  if (typeof saved !== "object" || saved === null) return { ...DEFAULT_STATE }
-  const s = saved as Record<string, unknown>
-  const width = isNum(s.width) && s.width >= MIN_WIDTH ? s.width : DEFAULT_STATE.width
-  const height = isNum(s.height) && s.height >= MIN_HEIGHT ? s.height : DEFAULT_STATE.height
-  const state: WindowState = { width, height, maximized: s.maximized === true }
-  if (isNum(s.x) && isNum(s.y)) {
-    state.x = s.x
-    state.y = s.y
+  const s = typeof saved === "object" && saved !== null ? saved as Record<string, unknown> : {}
+  const width = isInt(s.width) && s.width >= MIN_WIDTH ? s.width : DEFAULT_STATE.width
+  const height = isInt(s.height) && s.height >= MIN_HEIGHT ? s.height : DEFAULT_STATE.height
+  const maximized = s.maximized === true
+  const { x, y } = s
+  // 允许窗口部分探出屏幕，只要还留有一段能拖动的标题栏。
+  if (isInt(x) && isInt(y) && displays.some((d) =>
+    Math.min(x + width, d.x + d.width) - Math.max(x, d.x) >= 64 &&
+    Math.min(y + 32, d.y + d.height) - Math.max(y, d.y) >= 24,
+  )) {
+    return { x, y, width, height, maximized }
   }
-  // 外接屏被拔掉后，上次的坐标可能整个落在不存在的区域——丢掉坐标让系统居中，
-  // 否则窗口会「打开了但看不见」，用户只会以为应用没起来
-  if (!visibleOn(state, displays)) {
-    delete state.x
-    delete state.y
+  // 坐标不可用时由系统定位。首块工作区是主屏，用它限制恢复尺寸。
+  const primary = displays[0]
+  return {
+    width: primary ? Math.max(MIN_WIDTH, Math.min(primary.width, width)) : width,
+    height: primary ? Math.max(MIN_HEIGHT, Math.min(primary.height, height)) : height,
+    maximized,
   }
-  return state
 }
 
 export function loadState(file: string, displays: Rect[]): WindowState {
   try {
     return sanitizeState(JSON.parse(readFileSync(file, "utf8")), displays)
   } catch {
-    return { ...DEFAULT_STATE } // 不存在/损坏都按默认
+    return sanitizeState(null, displays)
   }
 }
 

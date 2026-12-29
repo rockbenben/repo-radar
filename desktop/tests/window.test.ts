@@ -1,5 +1,6 @@
+import { shell } from "electron"
 import { describe, expect, it, vi } from "vitest"
-import { decideCrashReload, isAllowedExternalUrl, isSameOrigin, resolveShortcut } from "../src/window"
+import { decideCrashReload, isAllowedExternalUrl, isSameOrigin, openExternalIfAllowed, resolveShortcut } from "../src/window"
 
 // mock electron，避免加载真实 electron 二进制。desktop 单测只验纯函数、不需要 electron 运行时；
 // 多个测试文件并行 import 真 electron 会同时解压二进制到 node_modules/electron/dist，CI windows 上
@@ -7,7 +8,7 @@ import { decideCrashReload, isAllowedExternalUrl, isSameOrigin, resolveShortcut 
 vi.mock("electron", () => ({
   BrowserWindow: class {},
   screen: { getAllDisplays: () => [] },
-  shell: { openExternal: () => {} },
+  shell: { openExternal: vi.fn() },
 }))
 
 // will-navigate 与 setWindowOpenHandler 拦下来的导航之前被原样交给
@@ -122,5 +123,23 @@ describe("decideCrashReload — 崩溃自动重载与防抖", () => {
     const r = decideCrashReload([0, 100, 200], 100_000)
     expect(r.reload).toBe(true)
     expect(r.recent).toEqual([100_000])
+  })
+})
+
+describe("openExternalIfAllowed", () => {
+  it("opening a link must not terminate the app if the OS cannot launch a browser", async () => {
+    const open = vi.mocked(shell.openExternal)
+    open.mockRejectedValueOnce(new Error("Default browser unavailable"))
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      await expect(openExternalIfAllowed("https://example.com/repo")).resolves.toBeUndefined()
+      expect(open).toHaveBeenCalledWith("https://example.com/repo")
+      expect(warn).toHaveBeenCalled()
+      open.mockClear()
+      await expect(openExternalIfAllowed("file:///local")).resolves.toBeUndefined()
+      expect(open).not.toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

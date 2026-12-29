@@ -29,9 +29,27 @@ describe("sanitizeState", () => {
     expect(s.width).toBe(1000)
   })
 
-  it("只要有一部分可见就保留（允许窗口部分探出屏幕）", () => {
+  it("标题栏仍可拖动时保留部分探出屏幕的位置", () => {
     const s = sanitizeState({ x: 1800, y: 1000, width: 1000, height: 700, maximized: false }, SCREEN)
     expect(s.x).toBe(1800)
+  })
+
+  it("正文可见但标题栏在屏幕外时，让系统重新摆放窗口", () => {
+    expect(sanitizeState({ x: 40, y: -100, width: 1000, height: 700, maximized: false }, SCREEN))
+      .toEqual({ width: 1000, height: 700, maximized: false })
+  })
+
+  it("保留主屏上方仍连接的显示器上的窗口", () => {
+    const upper = { x: 0, y: -900, width: 1440, height: 900 }
+    const saved = { x: 100, y: -890, width: 1200, height: 800, maximized: true }
+    expect(sanitizeState(saved, [...SCREEN, upper])).toEqual(saved)
+  })
+
+  it("高 DPI 下将无可用坐标的启动尺寸限制在主屏工作区", () => {
+    const small = [{ x: 0, y: 0, width: 1024, height: 700 }, ...SCREEN]
+    expect(sanitizeState(null, small)).toEqual({ width: 1024, height: 700, maximized: false })
+    expect(sanitizeState({ x: 4000, y: 25, width: 2000, height: 1000, maximized: true }, small))
+      .toEqual({ width: 1024, height: 700, maximized: true })
   })
 
   it("尺寸过小/非法 → 用默认值（避免恢复出一个点不中的窗口）", () => {

@@ -93,7 +93,7 @@ if (process.platform === "darwin" && app.isPackaged) {
   process.env.PATH = `${process.env.PATH ?? ""}:/opt/homebrew/bin:/usr/local/bin`
 }
 
-// REPO_RADAR_CONFIG 是「再跑一份互不干扰的实例」这个能力的入口（19 份 README 都如此承诺），
+// REPO_RADAR_CONFIG 是「再跑一份互不干扰的实例」这个能力的入口（18 份 README 都如此承诺），
 // 但 Electron 的单实例锁（requestSingleInstanceLock）锁的是 userData 目录，与端口/配置文件无关——
 // 不改 userData 的话，换了端口换了配置文件的第二个进程照样会在锁竞争里直接输掉、退场。
 // 因此用**非默认**配置时派生一个独立的 userData 目录，让锁域跟着配置走。
