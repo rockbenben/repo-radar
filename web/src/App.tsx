@@ -2019,6 +2019,7 @@ export default function App({
           onOpen={openRepo}
           onCopyPath={copyPath}
           onSync={(action) => syncOne(detailRepo.id, action)}
+          onRemoteChange={updated => setRepos(rs => mergeRepo(rs, updated))}
           onLog={addLog}
           onClose={() => setDetailId(null)}
         />

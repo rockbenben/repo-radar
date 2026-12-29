@@ -116,8 +116,43 @@ it("从非 origin 的 GitHub 远程查询详情并链接到具体 CI 运行", as
     { name: "origin", url: "https://gitlab.com/u/demo.git" },
     { name: "upstream", url: "https://www.github.com/u/demo.git/" },
   ] }))
-  fireEvent.click(await screen.findByRole("button", { name: "查询 PR / CI（用 gh）" }))
+  fireEvent.click(await screen.findByRole("button", { name: "查询 PR / Issue / CI（用 gh）" }))
   expect((await screen.findByRole("link", { name: /Build/ })).getAttribute("href")).toBe(url)
+})
+
+it("按需查询 Issue，部分失败保留成功项，换远程后清空旧结果", async () => {
+  const query = vi.fn(() => ({ ok: true, prs: [], prsError: "ghQueryFailed", run: null,
+    issues: [{ number: 7, title: "检查登录" }] }))
+  vi.stubGlobal("fetch", vi.fn(async (input: unknown) => new Response(JSON.stringify(
+    String(input).endsWith("/github") ? query() : { recentCommits: [], stashes: [], branches: [], remoteBranches: [], days: [] },
+  ))))
+  const repo = (owner: string) => ({ ...stub(dirty(0)), remotes: [{ name: "origin", url: `git@github.com:${owner}/demo.git` }] })
+  const view = render(panel(repo("u")))
+  expect(query).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole("button", { name: /查询 PR/ }))
+  expect((await screen.findByRole("link", { name: /检查登录/ })).getAttribute("href")).toBe("https://github.com/u/demo/issues/7")
+  expect(screen.getByText(/GitHub 查询失败/)).toBeTruthy()
+  fireEvent.click(await screen.findByRole("button", { name: "刷新状态" }))
+  await waitFor(() => expect(query).toHaveBeenCalledTimes(2))
+  view.rerender(panel(repo("new-owner")))
+  expect(screen.queryByText("检查登录")).toBeNull()
+})
+
+it("隐藏含凭证的地址，确认移除前不修改远程", async () => {
+  const url = "https://user:secret@gitlab.com/u/demo.git?token=private"
+  const mutate = vi.fn()
+  vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
+    if (String(input).endsWith("/remote")) mutate(JSON.parse(String(init?.body)))
+    return new Response(JSON.stringify({ recentCommits: [], stashes: [], branches: [], remoteBranches: [], days: [],
+      result: { ok: false, message: "remote.stale" } }))
+  }))
+  render(panel({ ...stub(dirty(0)), remotes: [{ name: "origin", url }] }))
+  fireEvent.click(screen.getByRole("button", { name: "移除 origin" }))
+  expect(document.body.innerHTML).not.toMatch(/secret|token=private/)
+  expect(mutate).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole("button", { name: /^移\s*除$/ }))
+  expect(await screen.findByText(/远程配置已变化/)).toBeTruthy()
+  expect(mutate).toHaveBeenCalledWith({ action: "remove", name: "origin", expectedUrl: url })
 })
 
 describe("详情面板的 diff 不会与实时的改动计数脱节", () => {

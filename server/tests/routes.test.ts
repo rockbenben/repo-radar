@@ -59,6 +59,79 @@ function setup() {
 }
 
 describe("api", () => {
+  it("POST remote adds, edits and removes a local remote and returns the refreshed repository", async () => {
+    const t = setup()
+    await t.store.refreshAll()
+    const id = t.store.list()[0].id
+    const name = "team.dev"
+    const first = "https://example.invalid/team/project.git"
+    const second = "git@example.invalid:team/project.git"
+    const request = async (change: object) => {
+      const res = await t.app.request(`/api/repos/${id}/remote`, {
+        method: "POST", body: JSON.stringify({ name, ...change }),
+      })
+      expect(res.status).toBe(200)
+      return res.json()
+    }
+    try {
+      expect(await request({ action: "add", url: first })).toMatchObject({
+        result: { ok: true }, repo: { id, remotes: [{ name, url: first }] },
+      })
+      expect(await request({ action: "edit", expectedUrl: first, url: second })).toMatchObject({
+        result: { ok: true }, repo: { id, remotes: [{ name, url: second }] },
+      })
+      expect(git(t.repo, "remote", "get-url", "--push", name).trim()).toBe(second)
+      expect(await request({ action: "remove", expectedUrl: first })).toMatchObject({
+        result: { ok: false, message: "remote.stale" }, repo: { remotes: [{ name, url: second }] },
+      })
+      expect(await request({ action: "remove", expectedUrl: second })).toMatchObject({
+        result: { ok: true }, repo: { id, remotes: [] },
+      })
+      expect(git(t.repo, "remote")).toBe("")
+    } finally {
+      t.cleanup()
+    }
+  })
+
+  it("POST remote rejects unsafe input and leaves stale, rewritten and multi-URL remotes untouched", async () => {
+    const t = setup()
+    const name = "origin"
+    const expectedUrl = "https://example.invalid/repo"
+    const url = "ssh://git@example.invalid:2222/team/new.git"
+    git(t.repo, "remote", "add", name, expectedUrl)
+    await t.store.refreshAll()
+    const id = t.store.list()[0].id
+    const request = (change: object) => t.app.request(`/api/repos/${id}/remote`, {
+      method: "POST", body: JSON.stringify({ action: "edit", name, url, ...change }),
+    })
+    try {
+      for (const change of [
+        {}, { action: "add", name: "--fetch" }, { action: "add", url: "ext::sh" },
+        { action: "add", url: "https://user:secret@example.invalid/a" },
+        { action: "add", url: "git@-option:path" }, { action: "add", url: "https://example.invalid/a?token=secret" },
+      ]) {
+        const res = await request(change)
+        expect(res.status).toBe(400)
+        expect(await res.json()).toEqual({ error: "remote.invalid" })
+      }
+      git(t.repo, "remote", "set-url", name, "https://example.invalid/changed")
+      expect(await (await request({ expectedUrl })).json()).toMatchObject({ result: { ok: false, message: "remote.stale" } })
+      expect(git(t.repo, "remote", "get-url", name).trim()).toBe("https://example.invalid/changed")
+      git(t.repo, "remote", "set-url", name, expectedUrl)
+      git(t.repo, "config", "url.https://mirror.invalid/.pushInsteadOf", "ssh://git@example.invalid:2222/")
+      expect(await (await request({ expectedUrl })).json()).toMatchObject({ result: { ok: false, message: "remote.complex" } })
+      git(t.repo, "remote", "set-url", "--push", name, url)
+      const remove = () => request({ action: "remove", expectedUrl })
+      expect(await (await remove()).json()).toMatchObject({ result: { ok: false, message: "remote.complex" } })
+      git(t.repo, "config", "--unset", "remote.origin.pushurl")
+      git(t.repo, "remote", "set-url", "--add", name, url)
+      expect(await (await remove()).json()).toMatchObject({ result: { ok: false, message: "remote.complex" } })
+      expect(git(t.repo, "config", "--get-all", "remote.origin.url").trim().split(/\r?\n/)).toEqual([expectedUrl, url])
+    } finally {
+      t.cleanup()
+    }
+  })
+
   it("GET /api/repos returns list after scan", async () => {
     const t = setup()
     await t.store.refreshAll()

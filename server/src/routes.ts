@@ -9,6 +9,7 @@ import { mapLimit } from "./map-limit"
 import { type OpenTarget, openTarget } from "./open"
 import { PORT } from "./port"
 import { trackPending, withRepoLock } from "./queue"
+import { changeRemote, parseRemoteChange } from "./remote"
 import { normalizePath } from "./repo-identity"
 import { RepoTargetError, withRepoTarget } from "./repo-target"
 import { cloneRepo, createProject } from "./scaffold"
@@ -451,6 +452,14 @@ export function createApi(store: RepoStore, configFile: string, extras: ApiExtra
     })
     return c.json({ results })
   })
+
+  app.post("/api/repos/:id/remote", (c) =>
+    mutateRepo(c, async (repo) => {
+      const change = parseRemoteChange(await jsonBody(c))
+      if (!change) return c.json({ error: "remote.invalid" }, 400)
+      return { result: await withRepoTarget(repo, (path) => changeRemote(path, change)) }
+    }),
+  )
 
   // 切换本地分支：有冲突未提交改动时 git 会拒绝，如实回报错误（不强切、不丢改动）
   app.post("/api/repos/:id/switch", (c) =>

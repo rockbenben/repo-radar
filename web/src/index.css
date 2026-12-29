@@ -785,7 +785,7 @@ button.rr-c-lang:hover{border-color:var(--edge-h);color:var(--text)}
 .rr-d-syncmsg .ic{flex:none}
 .rr-d-syncmsg.running .ic{display:inline-block;animation:rr-spin .9s linear infinite}
 .rr-d-syncmsg .act{flex:none}
-.rr-d-syncmsg .d{color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.rr-d-syncmsg .d{color:var(--text);overflow:auto;max-height:8em;overflow-wrap:anywhere;white-space:pre-wrap;min-width:0}
 @keyframes rr-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.rr-d-syncmsg.running .ic{animation:none}}
 /* 元信息行：标签 / 分组·排除 / 提交行 / 动作行 —— 统一间距，取代零散内联样式 */

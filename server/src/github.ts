@@ -229,48 +229,78 @@ export async function getGithubInbox(slug: string, previous?: GithubInbox): Prom
   return parseInboxResponse(res.stdout, res.code, me, previous)
 }
 
-/** 按需查询某仓库的开放 PR 与最近 CI 状态（需本机安装并登录 gh）。纯本地触发，无后台调用。 */
-// gh 一次请求最多返回 100 条，正好取这个值：再大只会多分几页、不会消掉上限
-const PR_LIST_LIMIT = 100
+const LIST_LIMIT = 100
 
+type Issue = NonNullable<GithubStatus["issues"]>[number] & { createdAt?: string }
+type PullRequest = Issue & { isDraft: boolean }
+
+function isGithubUrl(value: unknown): boolean {
+  return typeof value === "string" && value.startsWith("https://github.com/")
+}
+
+function isIssue(row: Partial<Issue>): row is Issue {
+  return Number.isSafeInteger(row?.number) && (row.number ?? 0) > 0 && typeof row.title === "string" &&
+    isGithubUrl(row.url) && (row.createdAt === undefined || typeof row.createdAt === "string")
+}
+
+function isRun(row: Partial<NonNullable<GithubStatus["run"]>>): row is NonNullable<GithubStatus["run"]> {
+  return typeof row?.status === "string" && typeof row.workflowName === "string" &&
+    typeof row.headBranch === "string" && (row.conclusion === null || typeof row.conclusion === "string") &&
+    (row.url === undefined || isGithubUrl(row.url))
+}
+
+async function listGithub<T>(
+  cwd: string,
+  slug: string,
+  kind: "pr" | "issue" | "run",
+  fields: string,
+  valid: (row: Partial<T>) => row is T,
+): Promise<{ rows: T[]; error?: "ghNotLoggedIn" | "ghQueryFailed" }> {
+  const options = kind === "run" ? ["--limit", "1"] : ["--state", "open", "--limit", String(LIST_LIMIT)]
+  const res = await runGh(cwd, [kind, "list", "--repo", slug, ...options, "--json", fields])
+  if (res.code !== 0) {
+    console.error(`[repo-radar] gh ${kind} list failed for ${slug}: ${res.stderr.trim().split("\n").pop()}`)
+    return { rows: [], error: /auth|logged in|login/i.test(res.stderr) ? "ghNotLoggedIn" : "ghQueryFailed" }
+  }
+  try {
+    const rows: unknown = JSON.parse(res.stdout)
+    if (Array.isArray(rows) && rows.every(valid)) return { rows }
+  } catch {
+    return { rows: [], error: "ghQueryFailed" }
+  }
+  return { rows: [], error: "ghQueryFailed" }
+}
+
+function newestFirst(a: Issue, b: Issue): number {
+  return (Date.parse(b.createdAt ?? "") || 0) - (Date.parse(a.createdAt ?? "") || 0)
+}
+
+/** 仅在用户主动查询时取开放 PR、Issue 和最近一次 Actions 运行，任一项失败都保留其他结果。 */
 export async function getGithubStatus(cwd: string, slug: string | null): Promise<GithubStatus> {
   const empty: GithubStatus = { ok: false, error: null, prs: [], prsTruncated: false, run: null }
-
-  // gh 未安装 / 未登录：回**错误码**，中文句子交给前端按界面语言翻译（界面有 18 种语言，
-  // 服务端写死中文的话，英文界面里会蹦出一句中文）。映射见 web/src/lib/errText.ts。
-  if (!(await ghAvailable())) return { ...empty, error: "ghMissing" } // 复用缓存探测，别每次点开都白 spawn 一次 --version
+  if (!(await ghAvailable())) return { ...empty, error: "ghMissing" }
   if (!slug) return { ...empty, error: "ghQueryFailed" }
 
-  // --limit：gh 默认只抓 30 条，而面板把这个数组的长度当「Open PRs: N」渲染——超过 30 个开放 PR 的
-  // 仓库会显示 30，同屏的行动队列却走 GraphQL totalCount 显示真实数字，两个数当场打架
-  const prRes = await runGh(cwd, ["pr", "list", "--repo", slug, "--state", "open", "--limit", String(PR_LIST_LIMIT), "--json", "number,title,url,isDraft,createdAt"])
-  if (prRes.code !== 0) {
-    const msg = prRes.stderr.trim().split("\n").pop() || "ghQueryFailed"
-    // 未登录是用户自己能解决的一类，回码让界面按语言提示「运行 gh auth login」；
-    // 其余失败同样回码（文案「GitHub 查询失败」），原文只留日志——gh 的英文诊断
-    // 既不可行动，也不跟随界面语言。详情面板按码本地化（web/src/lib/errText.ts）。
-    console.error(`[repo-radar] gh pr list failed for ${slug}: ${msg}`)
-    return { ...empty, error: /auth|logged in|login/i.test(msg) ? "ghNotLoggedIn" : "ghQueryFailed" }
+  const [prs, issues, runs] = await Promise.all([
+    listGithub<PullRequest>(cwd, slug, "pr", "number,title,url,isDraft,createdAt",
+      (row): row is PullRequest => typeof row?.isDraft === "boolean" && isIssue(row)),
+    listGithub<Issue>(cwd, slug, "issue", "number,title,url,createdAt", isIssue),
+    listGithub<NonNullable<GithubStatus["run"]>>(cwd, slug, "run", "status,conclusion,workflowName,headBranch,url", isRun),
+  ])
+  if (prs.error && issues.error && runs.error) {
+    const needsLogin = [prs.error, issues.error, runs.error].includes("ghNotLoggedIn")
+    return { ...empty, error: needsLogin ? "ghNotLoggedIn" : "ghQueryFailed" }
   }
-
-  let prs: GithubStatus["prs"] = []
-  try {
-    const rows = JSON.parse(prRes.stdout || "[]") as (GithubStatus["prs"][number] & { createdAt?: string })[]
-    prs = rows.sort((a, b) => (Date.parse(b.createdAt ?? "") || 0) - (Date.parse(a.createdAt ?? "") || 0))
-  } catch {
-    prs = []
+  return {
+    ok: true,
+    error: null,
+    prs: prs.rows.sort(newestFirst),
+    prsTruncated: prs.rows.length >= LIST_LIMIT,
+    prsError: prs.error,
+    issues: issues.rows.sort(newestFirst),
+    issuesTruncated: issues.rows.length >= LIST_LIMIT,
+    issuesError: issues.error,
+    run: runs.rows[0] ?? null,
+    runError: runs.error,
   }
-
-  const runRes = await runGh(cwd, ["run", "list", "--repo", slug, "--limit", "1", "--json", "status,conclusion,workflowName,headBranch,url"])
-  let run: GithubStatus["run"] = null
-  if (runRes.code === 0) {
-    try {
-      const arr = JSON.parse(runRes.stdout || "[]") as NonNullable<GithubStatus["run"]>[]
-      run = arr[0] ?? null
-    } catch {
-      run = null
-    }
-  }
-
-  return { ok: true, error: null, prs, prsTruncated: prs.length >= PR_LIST_LIMIT, run }
 }

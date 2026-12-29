@@ -1,0 +1,32 @@
+.rr-network{margin-bottom:14px}
+.rr-network section{min-width:0;overflow-wrap:anywhere}
+.rr-network .rr-d-section-head{margin-bottom:10px}
+.rr-network a{text-decoration:none;color:var(--sig)}
+.rr-network a:hover{text-decoration:underline}
+.rr-tracking,.rr-auto-pull,.rr-remote-row,.rr-remote-actions,.rr-gh-caption,.rr-gh-run{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;font-size:12px;color:var(--dim)}
+.rr-tracking{margin-bottom:10px}
+.rr-tracking bdi,.rr-gh-caption a{color:var(--hi);font-weight:600}
+.rr-tracking strong{color:var(--chip-w-fg)}
+.rr-auto-pull,.rr-remote-row,.rr-gh-caption{justify-content:space-between}
+.rr-auto-pull{margin-top:12px}
+.rr-remote-list{max-height:192px;overflow:auto}
+.rr-remote-row{border-top:1px solid var(--line2);padding-top:9px;margin-top:9px}
+.rr-endpoint{display:grid;min-width:0;flex:1 1 155px}
+.rr-endpoint strong{color:var(--hi);font-family:var(--mono)}
+.rr-endpoint a,.rr-endpoint span,.rr-gh-items bdi{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rr-remote-actions{gap:2px}
+.rr-remote-actions .ant-btn{font-size:12px;padding-inline:6px}
+.rr-gh-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}
+.rr-gh-links>div{border:1px solid var(--line2);background:var(--panel2);border-radius:9px;padding:10px}
+.rr-gh-links>div>a{display:flex;align-items:center;gap:7px;font-weight:600;font-size:13px}
+.rr-gh-links b{color:var(--hi);margin-inline-end:auto;font:600 15px var(--mono)}
+.rr-gh-items{margin-top:6px;max-height:140px;overflow:auto}
+.rr-gh-items a{display:flex;gap:5px;align-items:center;min-height:28px;color:var(--text);font-size:12px}
+.rr-gh-items a:hover{color:var(--sig)}
+.rr-gh-items span{color:var(--dim);font:11px var(--mono)}
+.rr-gh-items small{background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:1px 4px;flex:none}
+.rr-gh-run{border-top:1px solid var(--line2);padding-top:10px}
+.rr-gh-run strong{margin-inline-start:auto}
+.rr-gh-error{color:var(--chip-c-fg);font-size:12px}
+.rr-gh-ok{color:var(--ok)}
+@media(max-width:540px){.rr-gh-links{grid-template-columns:minmax(0,1fr)}}

@@ -1,6 +1,6 @@
 import { App as AntdApp, AutoComplete, Button, Checkbox, Input, Modal, Select, Tag } from "antd"
 import { useEffect, useRef, useState } from "react"
-import { githubRemoteUrl } from "../../../shared/src/github"
+import { githubRemoteUrl, githubSlug } from "../../../shared/src/github"
 import { useT } from "../i18n"
 import { errText } from "../lib/errText"
 import { repoSeverity, severityClass } from "../lib/filter"
@@ -8,11 +8,13 @@ import { healthMessage } from "../lib/healthText"
 import { cleanStashMessage, isSideBranch, langColor, remoteWeb } from "../lib/meta"
 import { runStashApplyPop } from "../lib/stash"
 import { relativeTime } from "../lib/time"
-import type { CommitResult, GithubStatus, HeatmapResponse, RepoDetail, RepoDiff, RepoStatus, StashEntry } from "../types"
+import type { CommitResult, HeatmapResponse, RepoDetail, RepoDiff, RepoStatus, StashEntry } from "../types"
 import { BranchPanel } from "./BranchPanel"
 import { CommitHistory } from "./CommitHistory"
 import { DiffLines } from "./DiffLines"
+import { GithubPanel } from "./GithubPanel"
 import { Heatmap } from "./Heatmap"
+import { RemotePanel } from "./RemotePanel"
 import { modifier } from "./ShortcutHelp"
 import { StashActions } from "./StashActions"
 import { StatePanel } from "./StatePanel"
@@ -31,6 +33,7 @@ export function DetailPanel({
   onOpen,
   onCopyPath,
   onSync,
+  onRemoteChange,
   onLog,
   onClose,
 }: {
@@ -43,6 +46,7 @@ export function DetailPanel({
   ) => void
   onOpen: (id: string, target: "editor" | "terminal" | "explorer") => void
   onCopyPath: (path: string) => void
+  onRemoteChange?: (repo: RepoStatus) => void
   onSync: (action: "fetch" | "pull" | "push") => Promise<{ ok: boolean; message: string } | null>
   onLog: (ok: boolean, text: string) => void
   onClose: () => void
@@ -72,7 +76,6 @@ export function DetailPanel({
   const [pushToo, setPushToo] = useState(false)
   const [committing, setCommitting] = useState(false)
   const [pruning, setPruning] = useState(false)
-  const [gh, setGh] = useState<GithubStatus | "loading" | null>(null)
   const [syncing, setSyncing] = useState<"fetch" | "pull" | "push" | null>(null)
   // ok: null = 结果未知（60s 没等到 WS 回执，操作可能已在服务端完成）——不能按失败报，用户会对已推送的仓库做错误的补救
   const [syncResult, setSyncResult] = useState<{ action: string; ok: boolean | null; message: string } | null>(null)
@@ -91,6 +94,7 @@ export function DetailPanel({
       const r = await onSync(action)
       if (r === null) setSyncResult({ action, ok: null, message: t("detail.syncUnknown") })
       else setSyncResult({ action, ok: r.ok, message: r.message })
+      if (r?.ok && action === "fetch") await refreshDetail()
     } catch (err) {
       setSyncResult({ action, ok: false, message: String(err) })
     } finally {
@@ -163,16 +167,6 @@ export function DetailPanel({
       message.error(`${t("msg.commitFail")}: ${String(err)}`)
     } finally {
       setCommitting(false)
-    }
-  }
-
-  const loadGithub = async () => {
-    setGh("loading")
-    try {
-      const r = await fetch(`/api/repos/${repo.id}/github`)
-      setGh(r.ok ? ((await r.json()) as GithubStatus) : { ok: false, error: t("detail.queryFail"), prs: [], prsTruncated: false, run: null })
-    } catch {
-      setGh({ ok: false, error: t("detail.queryFail"), prs: [], prsTruncated: false, run: null })
     }
   }
 
@@ -410,7 +404,6 @@ export function DetailPanel({
     closeDiff()
     setCommitMsg("")
     setPushToo(false)
-    setGh(null)
     fetchDetail().then((d) => {
       if (!cancelled) {
         setDetail(d)
@@ -452,6 +445,9 @@ export function DetailPanel({
   // biome-ignore-end lint/correctness/useExhaustiveDependencies: stamp 触发集豁免块结束
 
   const web = remoteWeb(repo.remotes)
+  const slug = githubSlug(githubRemoteUrl(repo.remotes) ?? "")
+  const diverged = repo.ahead > 0 && repo.behind > 0
+  const suggested = diverged || !repo.upstream ? "fetch" : repo.ahead > 0 ? "push" : repo.behind > 0 ? "pull" : "fetch"
   const nameMatch = /^(\d{3})-(.+)$/.exec(repo.name)
   const slot = nameMatch ? nameMatch[1] : ""
   const titleName = nameMatch ? nameMatch[2] : (repo.displayName ?? repo.name)
@@ -591,27 +587,32 @@ export function DetailPanel({
             </div>
           </section>
         )}
-        <div className="rr-d-cols">
-          <div className="rr-d-col">
-            <section>
-              <h3>{t("detail.sync")}</h3>
-              <div className="rr-d-syncrow">
-                {(["fetch", "pull", "push"] as const).map((a) => (
-                  <Button
-                    key={a}
-                    loading={syncing === a}
-                    disabled={syncing !== null}
-                    onClick={() => doSync(a)}
-                    /* 三个动作的区别只在「会不会改动我的工作区」，按钮上又只有两个字：
-                       没有这句说明，用户分不清点哪个。tooltip 说清后果，不加新的交互 */
-                    title={t(`detail.${a}Tip`)}
-                  >
-                    {t(`action.${a}`)}
-                  </Button>
-                ))}
-              </div>
+        <div className={slug ? "rr-d-cols rr-network" : "rr-network"}>
+          <RemotePanel repo={repo} busy={writing} onLog={onLog} onUpdated={updated => {
+            onRemoteChange?.(updated)
+            setSyncResult(null)
+            void refreshDetail()
+          }}>
+            <div className="rr-tracking">
+              {repo.upstream && <bdi className="mono">{repo.upstream}</bdi>}
+              {!repo.branch ? t("healthMsg.detached") : !repo.upstream ? t("healthMsg.noUpstream")
+                : repo.ahead < 0 || repo.behind < 0 ? t("remote.unknown")
+                : diverged ? <strong>{t("remote.diverged")}</strong>
+                : repo.ahead ? t("healthMsg.unpushed", { n: repo.ahead })
+                : repo.behind ? t("healthMsg.behind", { n: repo.behind }) : t("remote.synced")}
+            </div>
+            <div className="rr-d-syncrow">
+              {(["fetch", "pull", "push"] as const).map(a => (
+                <Button key={a} loading={syncing === a} disabled={writing}
+                  type={suggested === a && a !== "fetch" ? "primary" : "default"}
+                  onClick={() => doSync(a)} title={t(`detail.${a}Tip`)}>
+                  <span aria-hidden="true">{a === "fetch" ? "↻" : a === "pull" ? "↓" : "↑"}</span>
+                  {t(`action.${a}`)}
+                </Button>
+              ))}
+            </div>
               {(syncing || syncResult) && (
-                <div className={`rr-d-syncmsg mono ${syncing ? "running" : syncResult!.ok === null ? "unknown" : syncResult!.ok ? "ok" : "fail"}`}>
+                <div role="status" className={`rr-d-syncmsg mono ${syncing ? "running" : syncResult!.ok === null ? "unknown" : syncResult!.ok ? "ok" : "fail"}`}>
                   <span className="ic">{syncing ? "⟳" : syncResult!.ok === null ? "?" : syncResult!.ok ? "✓" : "✗"}</span>
                   {/* 回显**按钮上那个名字**，不是裸 git 子命令名：中文界面里按钮写「拉取」、
                       回显却是 fetch，用户会以为自己点错了动作（action.fetch 早期就译成了「拉取」） */}
@@ -619,7 +620,26 @@ export function DetailPanel({
                   {!syncing && syncResult!.message && <span className="d" title={errText(t, syncResult!.message)}>· {errText(t, syncResult!.message)}</span>}
                 </div>
               )}
-            </section>
+            <div className="rr-auto-pull" title={t("settings.autoPullHint")}>
+              <span>{t("settings.autoPull")} <code>--ff-only</code></span>
+              <Select
+                size="small"
+                aria-label={t("settings.autoPull")}
+                style={{ minWidth: 155 }}
+                value={repo.autoPull == null ? "inherit" : repo.autoPull ? "on" : "off"}
+                options={[
+                  { value: "inherit", label: t("settings.autoPullInherit") },
+                  { value: "on", label: t("settings.autoPullOn") },
+                  { value: "off", label: t("fetch.off") },
+                ]}
+                onChange={(mode) => onPatchMeta(repo.id, { autoPull: mode === "inherit" ? null : mode === "on" })}
+              />
+            </div>
+          </RemotePanel>
+          {slug && <GithubPanel key={slug} repo={repo} slug={slug} />}
+        </div>
+        <div className="rr-d-cols">
+          <div className="rr-d-col">
             <section>
               <h3>{t("detail.note")}</h3>
               <Input.TextArea
@@ -675,21 +695,6 @@ export function DetailPanel({
                   {repo.archived ? t("detail.unarchive") : t("detail.archive")}
                 </Button>
               </div>
-            </section>
-            <section>
-              <h3>{t("settings.autoPull")}</h3>
-              <Select
-                size="small"
-                aria-label={t("settings.autoPull")}
-                style={{ minWidth: 155 }}
-                value={repo.autoPull == null ? "inherit" : repo.autoPull ? "on" : "off"}
-                options={[
-                  { value: "inherit", label: t("settings.autoPullInherit") },
-                  { value: "on", label: t("settings.autoPullOn") },
-                  { value: "off", label: t("fetch.off") },
-                ]}
-                onChange={(mode) => onPatchMeta(repo.id, { autoPull: mode === "inherit" ? null : mode === "on" })}
-              />
             </section>
           </div>
           <div className="rr-d-col">
@@ -762,76 +767,6 @@ export function DetailPanel({
                 </StatePanel>
               ) : <Heatmap days={heat.data.days} weeks={26} legend fill />}
             </section>
-            {repo.remotes.length > 0 && (
-              <section>
-                <h3>{t("detail.remote")}</h3>
-                {repo.remotes.map((r) => (
-                  <div key={r.name} className="kv" title={r.url}>
-                    {r.name} · {r.url}
-                  </div>
-                ))}
-                {web && (
-                  <a href={web.url} target="_blank" rel="noreferrer" className="rem" style={{ color: "var(--sig)", fontSize: 11 }}>
-                    {t("detail.openHost", { host: web.host })}
-                  </a>
-                )}
-              </section>
-            )}
-
-            {githubRemoteUrl(repo.remotes) && (
-              <section>
-                <h3>{t("detail.github")}</h3>
-                {gh === null ? (
-                  <Button size="small" onClick={loadGithub}>
-                    {t("detail.queryGithub")}
-                  </Button>
-                ) : gh === "loading" ? (
-                  <StatePanel compact kind="loading" title={t("detail.querying")} />
-                ) : !gh.ok ? (
-                  /* 服务端只回**错误码**（没装 gh / 没登录 / 查询失败），文案按当前语言渲染；
-                     gh 的英文原文留在服务端日志，不再原样摊给用户 */
-                  <StatePanel compact kind="error" title={errText(t, gh.error) || t("detail.queryFail")}>
-                    <Button onClick={loadGithub}>{t("common.retry")}</Button>
-                  </StatePanel>
-                ) : (
-                  <>
-                    {/* 截断时显示「100+」：gh 有抓取上限，「100」与「恰好 100 个」不能长得一样 */}
-                    <div className="kv" style={{ color: "var(--text)" }}>
-                      {t("detail.openPRs", { n: gh.prsTruncated ? `${gh.prs.length}+` : gh.prs.length })}
-                    </div>
-                    {gh.prs.map((p) => (
-                      <div key={p.number} className="kv">
-                        <a href={p.url} target="_blank" rel="noreferrer" style={{ color: "var(--sig)" }}>
-                          #{p.number} {p.title}
-                        </a>
-                        {p.isDraft && <span style={{ color: "var(--dim)" }}> · {t("detail.draft")}</span>}
-                      </div>
-                    ))}
-                    {gh.run && (
-                      <div className="kv" style={{ marginTop: 4 }}>
-                        {gh.run.url ? (
-                          <a href={gh.run.url} target="_blank" rel="noreferrer" style={{ color: "var(--sig)" }}>
-                            {t("detail.latestCI", { workflow: gh.run.workflowName })}
-                          </a>
-                        ) : t("detail.latestCI", { workflow: gh.run.workflowName })}{" "}
-                        <span
-                          style={{
-                            color:
-                              gh.run.status !== "completed"
-                                ? "var(--warn)"
-                                : gh.run.conclusion === "success"
-                                  ? "var(--ok)"
-                                  : "var(--crit)",
-                          }}
-                        >
-                          {gh.run.status !== "completed" ? gh.run.status : (gh.run.conclusion ?? "?")}
-                        </span>
-                      </div>
-                    )}
-                  </>
-                )}
-              </section>
-            )}
           </div>
         </div>
       </div>

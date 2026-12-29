@@ -171,6 +171,11 @@ export interface GithubStatus {
   error: string | null // 错误码（ghMissing / ghNotLoggedIn / ghQueryFailed），由 web/src/lib/errText.ts 本地化
   prs: { number: number; title: string; url: string; isDraft: boolean }[]
   prsTruncated: boolean // prs 被服务端上限截断：计数要显示成「N+」，否则与「恰好 N 个」无从区分
+  prsError?: string
+  issues?: { number: number; title: string; url: string }[]
+  issuesTruncated?: boolean
+  issuesError?: string
+  runError?: string
   run: { status: string; conclusion: string | null; workflowName: string; headBranch: string; url?: string } | null
 }
 
