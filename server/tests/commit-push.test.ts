@@ -106,3 +106,40 @@ it("pins the two-parent commit when finishing a merge", async () => {
   expect(git(bare, "rev-parse", "main^{tree}")).toBe(tree)
   expect(git(bare, "show", "-s", "--format=%P").trim().split(" ")).toHaveLength(2)
 })
+
+it("does not update local branches when fetch refspec targets refs/heads during push", async () => {
+  const { path, remote, submit } = setup()
+  git(path, "config", "--replace-all", "remote.origin.fetch", "+refs/heads/*:refs/heads/hijacked/*")
+  expect(await submit()).toMatchObject({ code: "committedPushed" })
+  expect(remote()).toBe(git(path, "rev-parse", "HEAD").trim())
+  expect(git(path, "branch", "--list", "hijacked/*")).toBe("")
+})
+
+it.each(["url", "mapping", "concurrent update"])("protects the tracking branch during push after a pre-push %s change", async change => {
+  const { path, initial, remote, hook, submit } = setup()
+  if (change === "url") hook("pre-push", 'git remote set-url origin "$(git remote get-url origin)/."')
+  if (change === "mapping") hook("pre-push", 'git config --replace-all remote.origin.fetch "+refs/heads/*:refs/remotes/wrong/*"')
+  if (change === "concurrent update") {
+    hook("pre-push", 'other=$(git commit-tree HEAD^{tree} -p HEAD -m concurrent)\ngit update-ref refs/remotes/origin/main "$other"\nprintf "%s" "$other" > .git/concurrent-tip')
+  }
+  expect(await submit()).toMatchObject({ code: "committedPushed" })
+  expect(remote()).toBe(git(path, "rev-parse", "HEAD").trim())
+  if (change === "concurrent update") {
+    const concurrent = readFileSync(join(path, ".git/concurrent-tip"), "utf8").trim()
+    expect(git(path, "rev-parse", "origin/main").trim()).toBe(concurrent)
+  } else {
+    expect(git(path, "rev-parse", "origin/main").trim()).toBe(initial)
+    expect(git(path, "branch", "-r", "--list", "wrong/*")).toBe("")
+  }
+})
+
+it("pushes to an explicit pushurl instead of the fetch url and updates the tracking ref", async () => {
+  const { path, initial, remote, submit } = setup()
+  const mirror = join(path, ".git", "push-target.git")
+  git(path, "init", "--bare", "-b", "main", mirror)
+  git(path, "remote", "set-url", "--push", "origin", mirror)
+  expect(await submit()).toMatchObject({ code: "committedPushed" })
+  expect(remote()).toBe(initial)
+  expect(git(mirror, "rev-parse", "main").trim()).toBe(git(path, "rev-parse", "HEAD").trim())
+  expect(git(path, "rev-parse", "origin/main").trim()).toBe(git(path, "rev-parse", "HEAD").trim())
+})

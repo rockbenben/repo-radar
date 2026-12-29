@@ -9,14 +9,15 @@ const heads = "refs/heads/"
 const remotes = "refs/remotes/"
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex")
 
-export async function fetchConfig(path: string) {
+export async function fetchConfig(path: string, remoteName?: string) {
   const marker = readWorktreeMarker(path)
   if (!marker) return null
   const ref = await runGit(path, ["symbolic-ref", "--quiet", "HEAD"]).then(r => r.stdout.trim()).catch(() => "")
   if (!ref.startsWith(heads)) return null
   const branch = ref.slice(heads.length)
   const config = await runGit(path, ["config", "--null", "--get-regexp",
-    "^(branch\\..*\\.(remote|merge)|remote\\..*\\.(url|fetch|mirror))$"])
+    "^(branch\\..*\\.(remote|merge)|remote\\..*\\.(url|fetch|mirror))$"]).catch(() => null)
+  if (!config) return null
   const values = new Map<string, string[]>()
   for (const record of config.stdout.split("\0")) {
     if (!record) continue
@@ -25,7 +26,7 @@ export async function fetchConfig(path: string) {
     values.set(name, [...(values.get(name) ?? []), i < 0 ? "true" : record.slice(i + 1)])
   }
   const names = [...values.keys()].filter(k => k.startsWith("remote.") && k.endsWith(".url")).map(k => k.slice(7, -4))
-  const remote = values.get(`branch.${branch}.remote`)?.at(-1) ?? (names.length === 1 ? names[0] : "origin")
+  const remote = remoteName ?? values.get(`branch.${branch}.remote`)?.at(-1) ?? (names.length === 1 ? names[0] : "origin")
   const merges = values.get(`branch.${branch}.merge`) ?? []
   const specs = values.get(`remote.${remote}.fetch`)
   const urls = values.get(`remote.${remote}.url`)
@@ -80,7 +81,7 @@ function connection(config: Config) {
   return { alias, env }
 }
 
-async function trackingTips(path: string) {
+export async function trackingTips(path: string) {
   const local = await runGit(path, ["for-each-ref", "--format=%(refname)%09%(objectname)%09%(symref)", remotes])
   const old = new Map<string, string>()
   for (const line of splitLines(local)) {
@@ -96,6 +97,7 @@ async function checkRefs(path: string, config: Config, upstreamOnly: boolean) {
   const { alias, env } = connection(config)
   const old = await trackingTips(path)
   const listing = await runGit(path, ["ls-remote", "--heads", "--", alias, ...(source ? [source] : [])], 15_000, env)
+  if ((await fetchConfig(path))?.key !== config.key) return null
   const refs: Ref[] = []
   const seen = new Set<string>()
   for (const line of splitLines(listing)) {
@@ -160,12 +162,19 @@ export async function runReviewedFetch(path: string, revision: string, timeout: 
   }
 }
 
+export function checkUpstream(path: string, config: Config) {
+  return checkRefs(path, config, true)
+}
+
 export async function fetchUpstream(path: string, branch: string, timeout: number, expected?: string, expectedHead?: string) {
   const config = await fetchConfig(path)
   if (!config || config.branch !== branch || (expected && config.key !== expected)) return null
   const refs = await checkRefs(path, config, true)
-  if (expectedHead && refs?.[0].head !== expectedHead) return null
-  if (!refs) throw new Error("git fetch: upstream unavailable")
+  if (!refs) {
+    if (expectedHead || (await fetchConfig(path))?.key !== config.key) return null
+    throw new Error("git fetch: upstream unavailable")
+  }
+  if (expectedHead && refs[0].head !== expectedHead) return null
   if (!await download(path, config, refs, timeout)) return null
   return remotes + refs[0].tracking
 }

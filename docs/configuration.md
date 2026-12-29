@@ -51,10 +51,13 @@ Archived repositories and branches without a remote upstream are skipped. Worktr
 Git operations in progress and worktrees with ignored files that would be overwritten are
 protected from auto-pull.
 
-Before fetching, auto-pull queries the live upstream commit. If the local branch or commit,
-remote URL, upstream mapping or fetched commit differs from that check, the app skips the
-fast-forward and checks again at the next interval. A successful fetch can still update the
-remote-tracking branch. Only the verified commit ID is used for the fast-forward.
+Before fetching, auto-pull queries the live upstream commit with the same protected remote
+check. If the local branch or commit, remote URL, fetch mappings or upstream mapping changes
+before or during the transfer, the fetch does not update the tracking branch, concurrent
+updates to that branch are preserved, and the app skips the fast-forward until the next
+interval. If only a newer commit lands on the unchanged remote, the tracking branch can
+still update while the fast-forward waits for the next interval. Only the verified commit
+ID is used for the fast-forward.
 
 On upgrade, an existing remote refresh interval takes precedence. A configuration that previously
 enabled remote updates globally on scans uses its former scan interval as the initial remote

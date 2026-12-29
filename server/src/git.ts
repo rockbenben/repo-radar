@@ -851,12 +851,15 @@ type CheckedPull = Extract<PullPreview, { revision: string }>
 
 /** Update just the configured remote-tracking ref. This also works while the worktree is dirty. */
 export async function fetchRemoteUpstream(path: string, branch: string, review?: CheckedPull, expected?: string): Promise<string | null> {
+  let expectedConfig = expected
   if (review) {
     const target = await pullTarget(path).catch(() => null)
-    if (!target || target.branch !== branch || review.revision !== pullRevision(target.key, review.head)) return null
+    if (!target || target.branch !== branch || (expected && target.fetchKey !== expected) ||
+      review.revision !== pullRevision(target.key, review.head)) return null
+    expectedConfig = target.fetchKey
   }
   const { fetchUpstream } = await import("./fetch")
-  return fetchUpstream(path, branch, AUTO_FETCH_TIMEOUT_MS, expected)
+  return fetchUpstream(path, branch, AUTO_FETCH_TIMEOUT_MS, expectedConfig)
 }
 
 export async function fastForwardUpstream(
@@ -891,7 +894,7 @@ async function pullTarget(path: string) {
   const { branch } = config
   if (ref !== `refs/heads/${branch}` || remote !== config.remote || source !== config.source ||
     tracking !== `refs/remotes/${config.tracking}`) return null
-  return { branch, localHead, tracking, remote, source, fetchKey: config.key, key: JSON.stringify([config.key, localHead]) }
+  return { branch, localHead, tracking, remote, source, config, fetchKey: config.key, key: JSON.stringify([config.key, localHead]) }
 }
 
 function pullRevision(key: string, head: string) {
@@ -899,13 +902,14 @@ function pullRevision(key: string, head: string) {
   return `${digest}.${head}`
 }
 
-export async function previewPull(path: string, repoId: string): Promise<PullPreview> {
+export async function previewPull(path: string, repoId: string, expected?: string): Promise<PullPreview> {
   const target = await pullTarget(path)
-  if (target) {
-    const { branch, localHead, remote, source, key } = target
-    const refs = await runGit(path, ["ls-remote", "--refs", "--", remote, source], AUTO_FETCH_TIMEOUT_MS, AUTO_PULL_ENV)
-    const head = splitLines(refs).find(line => line.endsWith(`\t${source}`))?.split("\t")[0]
-    if (head && /^[a-f0-9]{40}([a-f0-9]{24})?$/.test(head)) {
+  if (target && (!expected || target.fetchKey === expected)) {
+    const { branch, localHead, remote, source, config, key } = target
+    const { checkUpstream } = await import("./fetch")
+    const refs = await checkUpstream(path, config).catch(() => null)
+    const head = refs?.[0]?.head
+    if (head) {
       return { repoId, branch, localHead, remote, destination: source.slice("refs/heads/".length), head, revision: pullRevision(key, head) }
     }
   }

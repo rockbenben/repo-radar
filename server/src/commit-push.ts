@@ -1,18 +1,24 @@
-import { createHash } from "node:crypto"
-import { runGit, splitLines } from "./git"
+import { createHash, randomUUID } from "node:crypto"
+import { realpath } from "node:fs/promises"
+import { fetchConfig, trackingTips } from "./fetch"
+import { runGit, runGitWithInput, splitLines } from "./git"
 import type { PushPreview } from "./types"
 import { readWorktreeMarker } from "./worktree-marker"
+
+const quiet = { GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" }
 
 export interface PushTarget {
   branch: string
   remote: string
   destination: string
   url: string
+  rawUrl: string
+  pushUrl: string | null
 }
 
 async function resolveTarget(path: string, branch: string): Promise<PushTarget | null> {
   const { stdout } = await runGit(path, ["config", "--null", "--get-regexp",
-    "^(branch\\..*\\.(remote|pushremote|merge)|remote\\.pushdefault|remote\\..*\\.(url|push|mirror)|push\\.default)$"])
+    "^(branch\\..*\\.(remote|pushremote|merge)|remote\\.pushdefault|remote\\..*\\.(url|pushurl|push|mirror)|push\\.default)$"])
   const settings = new Map<string, string[]>()
   for (const record of stdout.split("\0")) {
     if (!record) continue
@@ -45,10 +51,17 @@ async function resolveTarget(path: string, branch: string): Promise<PushTarget |
     destination = merges[0]
   } else if (mode !== "current" && mode !== "simple") return null
 
+  const urls = settings.get(`remote.${remote}.url`)
+  const pushUrls = settings.get(`remote.${remote}.pushurl`)
+  if (!urls?.length || !urls[0]) return null
+  if (pushUrls ? (pushUrls.length !== 1 || !pushUrls[0]) : urls.length !== 1) return null
+  const rawUrl = urls[0]
+  const pushUrl = pushUrls?.[0] ?? null
+
   const result = await runGit(path, ["remote", "get-url", "--push", "--all", "--", remote])
   const url = result.stdout.replace(/\r?\n$/, "")
   if (!url || /[\r\n]/.test(url)) return null
-  return { branch, remote, destination, url }
+  return { branch, remote, destination, url, rawUrl, pushUrl }
 }
 
 export function pushTarget(path: string, branch: string | null) {
@@ -58,15 +71,64 @@ export function pushTarget(path: string, branch: string | null) {
 export async function pushCommit(path: string, target: PushTarget | null, oid: string | null, timeout: number) {
   if (!target) throw new Error("push.unsafe")
   if (!oid) throw new Error("push.changed")
-  const { branch, remote, destination, url } = target
+  const { branch, remote, destination, url, rawUrl, pushUrl } = target
   const current = await pushTarget(path, branch)
-  if (!current || current.remote !== remote || current.destination !== destination || current.url !== url) {
+  if (!current || current.remote !== remote || current.destination !== destination ||
+    current.url !== url || current.rawUrl !== rawUrl || current.pushUrl !== pushUrl) {
     throw new Error("push.changed")
   }
   const ref = `refs/heads/${branch}`
   const refs = await runGit(path, ["for-each-ref", "--format=%(HEAD)%09%(refname)%09%(objectname)", "--", ref])
   if (!splitLines(refs).includes(`*\t${ref}\t${oid}`)) throw new Error("push.changed")
-  return runGit(path, ["push", "--no-follow-tags", "--recurse-submodules=no", "--", remote, `${oid}:${destination}`], timeout)
+  const beforeFetch = await fetchConfig(path, remote).catch(() => null)
+  const trackingRefs: { tracking: string; old: string }[] = []
+  if (beforeFetch) {
+    const oldTips = await trackingTips(path).catch(() => null)
+    const mapped = beforeFetch.map(destination)
+    const seen = new Set<string>()
+    if (oldTips) {
+      for (const tracking of mapped) {
+        if (!tracking.startsWith("refs/remotes/") || seen.has(tracking) || oldTips.get(tracking) === "" ||
+          tracking.endsWith("/HEAD") || /[\s\0]/.test(tracking)) {
+          trackingRefs.length = 0
+          break
+        }
+        seen.add(tracking)
+        trackingRefs.push({ tracking, old: oldTips.get(tracking) ?? "0".repeat(oid.length) })
+      }
+    }
+  }
+  const alias = `rr-${randomUUID()}`
+  const env: Record<string, string> = pushUrl
+    ? {
+        GIT_CONFIG_COUNT: "2",
+        GIT_CONFIG_KEY_0: `remote.${alias}.url`,
+        GIT_CONFIG_VALUE_0: rawUrl,
+        GIT_CONFIG_KEY_1: `remote.${alias}.pushurl`,
+        GIT_CONFIG_VALUE_1: pushUrl,
+      }
+    : {
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: `remote.${alias}.url`,
+        GIT_CONFIG_VALUE_0: rawUrl,
+      }
+  const pushed = await runGit(path, ["push", "--no-follow-tags", "--recurse-submodules=no", "--", alias, `${oid}:${destination}`], timeout, env)
+  if (beforeFetch && trackingRefs.some(r => r.old !== oid)) {
+    const [afterFetch, afterTarget] = await Promise.all([
+      fetchConfig(path, remote).catch(() => null),
+      pushTarget(path, branch),
+    ])
+    if (afterFetch?.key === beforeFetch.key && afterTarget &&
+      afterTarget.remote === remote && afterTarget.destination === destination &&
+      afterTarget.url === url && afterTarget.rawUrl === rawUrl && afterTarget.pushUrl === pushUrl) {
+      const commands = trackingRefs.map(r => r.old === oid
+        ? `verify ${r.tracking} ${r.old}\n`
+        : `update ${r.tracking} ${oid} ${r.old}\n`)
+      await runGitWithInput(path, ["update-ref", "--no-deref", "--stdin", "-m", `push ${remote}`],
+        `start\n${commands.join("")}prepare\ncommit\n`, timeout, quiet).catch(() => {})
+    }
+  }
+  return pushed
 }
 
 async function pushSnapshot(path: string) {
@@ -78,7 +140,7 @@ async function pushSnapshot(path: string) {
   const [, ref, head] = current.split("\t")
   const target = await pushTarget(path, ref.slice("refs/heads/".length))
   if (!target || !head) return null
-  const revision = createHash("sha256").update(JSON.stringify([path, marker, head, target])).digest("hex")
+  const revision = createHash("sha256").update(JSON.stringify([await realpath(path), marker, head, target])).digest("hex")
   return { target, head, revision }
 }
 

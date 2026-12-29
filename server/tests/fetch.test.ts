@@ -97,3 +97,54 @@ it.each(["url", "mapping", "concurrent update"])("protects the tracking branch d
   }
   expect(result).toEqual({ ok: false, message: "pullChanged" })
 })
+
+it.each(["url", "mapping", "concurrent update"])("protects the tracking branch during auto-pull fetch after a mid-transfer %s change", async change => {
+  const { path, bare } = setup()
+  git(path, "config", "branch.main.remote", "origin")
+  git(path, "config", "branch.main.merge", "refs/heads/main")
+  git(path, "update-ref", "refs/remotes/origin/main", "HEAD")
+  const before = git(path, "show-ref", "--head")
+  const preview = await gitOps.previewPull(path, "test")
+  if ("error" in preview) throw new Error(preview.error)
+  const download = gitOps.runGitWithInput
+  const spy = vi.spyOn(gitOps, "runGitWithInput").mockImplementationOnce(async (...args) => {
+    const result = await download(...args)
+    if (change === "url") git(path, "remote", "set-url", "origin", bare + "/.")
+    if (change === "mapping") git(path, "config", "--replace-all", "remote.origin.fetch", "+refs/heads/*:refs/remotes/wrong/*")
+    if (change === "concurrent update") git(path, "update-ref", "refs/remotes/origin/main", `${preview.head}~1`)
+    return result
+  })
+  onTestFinished(() => spy.mockRestore())
+  expect(await gitOps.fetchRemoteUpstream(path, "main", preview)).toBeNull()
+  expect(git(path, "rev-parse", "HEAD")).toBe(git(path, "rev-parse", "origin/keep"))
+  if (change === "concurrent update") {
+    expect(git(path, "rev-parse", "origin/main")).toBe(git(bare, "rev-parse", "main~1"))
+  } else {
+    expect(git(path, "show-ref", "--head")).toBe(before)
+  }
+})
+
+it("rejects a pull preview when the remote config changes during ls-remote", async () => {
+  const { path, bare } = setup()
+  git(path, "config", "branch.main.remote", "origin")
+  git(path, "config", "branch.main.merge", "refs/heads/main")
+  const original = gitOps.runGit
+  let mutated = false
+  const spy = vi.spyOn(gitOps, "runGit").mockImplementation(async (cwd, args, ...rest) => {
+    const result = await original(cwd, args, ...rest)
+    if (!mutated && args[0] === "ls-remote") {
+      mutated = true
+      git(path, "remote", "set-url", "origin", bare + "/.")
+    }
+    return result
+  })
+  onTestFinished(() => spy.mockRestore())
+  expect(await gitOps.previewPull(path, "test")).toEqual({ repoId: "test", error: "pullUnavailable" })
+  expect(mutated).toBe(true)
+})
+
+it("returns unavailable previews instead of throwing when a repo has no remotes", async () => {
+  const empty = makeRepo()
+  expect(await previewFetch(empty, "test")).toEqual({ repoId: "test", error: "fetchUnavailable" })
+  expect(await gitOps.previewPull(empty, "test")).toEqual({ repoId: "test", error: "pullUnavailable" })
+})

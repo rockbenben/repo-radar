@@ -426,6 +426,40 @@ fi
     expect(git(repo, "rev-parse", "HEAD").trim()).toBe(tip)
   }, 90_000)
 
+  it.each(["url", "mapping"])("skips a scheduled tracking-branch update when the remote %s changes during auto-pull fetch", async change => {
+    const o = { ...opts(), port: 0 }
+    const repo = makeBehindRepo()
+    const before = git(repo, "rev-parse", "HEAD").trim()
+    const url = git(repo, "config", "remote.origin.url").trim()
+    git(repo, "update-ref", "refs/remotes/origin/main", before)
+    const download = gitOps.runGitWithInput
+    let mutated = false
+    const spy = vi.spyOn(gitOps, "runGitWithInput").mockImplementation(async (cwd, args, ...rest) => {
+      const result = await download(cwd, args, ...rest)
+      if (!mutated && args[0] === "fetch") {
+        mutated = true
+        if (change === "url") git(repo, "remote", "set-url", "origin", `${url}/.`)
+        else git(repo, "config", "--replace-all", "remote.origin.fetch", "+refs/heads/*:refs/remotes/wrong/*")
+      }
+      return result
+    })
+    onTestFinished(() => spy.mockRestore())
+    saveConfig(o.configFile, { ...DEFAULT_CONFIG, manualRepos: [repo], autoPull: true, autoScanMinutes: 0, autoFetchMinutes: 1 })
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    const b = track(createBackend(o))
+    await b.start()
+    await waitForFirstScan(b)
+    vi.advanceTimersByTime(60_000)
+    await vi.waitFor(() => expect(mutated).toBe(true), { timeout: 10_000 })
+    expect(await drainRepoLocks(30_000)).toBe(true)
+    const res = await fetch(`http://127.0.0.1:${b.port}/api/repos`)
+    const status = (await res.json() as RepoStatus[])[0]
+    expect(git(repo, "rev-parse", "origin/main").trim()).toBe(before)
+    expect(git(repo, "rev-parse", "HEAD").trim()).toBe(before)
+    expect(git(repo, "branch", "-r", "--list", "wrong/*")).toBe("")
+    expect(status).toMatchObject({ behind: change === "url" ? 0 : -1, lastCommit: { hash: before } })
+  }, 90_000)
+
   it("automatically skips a cached update when the remote branch has disappeared", async () => {
     const o = { ...opts(), port: 0 }
     const repo = makeBehindRepo()

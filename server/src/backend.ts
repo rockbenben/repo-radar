@@ -560,7 +560,7 @@ export function createBackend(options: BackendOptions): Backend {
               if (checked.branch !== branch || checked.tracking !== repo.upstream ||
                 !repo.remotes.some(r => r.name === checked.remote && r.url === checked.url)) return
               if (planned === "pull" && (await fetchConfig(path))?.key !== checked.key) return
-              const preview = planned === "pull" ? await previewPull(path, repo.id) : null
+              const preview = planned === "pull" ? await previewPull(path, repo.id, checked.key) : null
               const review = preview && "revision" in preview ? preview : undefined
               if (preview && !action()) return
               const upstream = await fetchRemoteUpstream(path, branch, review, checked.key)
